@@ -1,0 +1,823 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Escape the Lyceum</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Press+Start+2P&family=VT323&display=swap">
+<!-- Multiplayer: Firestore in the club's Firebase project (same one as the Agora whiteboard). If these fail to load, the game runs solo. -->
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+<style>
+/* VOICE: playful, sly, a night-time puzzle box for a philosophy club.
+   IDEA: a Greek vase come alive: black-figure pottery as a walkable isometric hotel of rooms.
+   PICTURE: the room itself, in pixel-isometric, with characters you walk up to and argue with.
+   COLOUR and TYPE: black glaze ink, terracotta clay, parchment; turquoise accent. Press Start 2P + VT323.
+   LAYOUT: HUD strip, the room big on the left, a room panel on the right; stacks under 820px. */
+:root{color-scheme:dark;--ink:#1d1410;--clay:#c4612f;--clay2:#a84d22;--sand:#f3e2bf;--sand2:#e6cf9f;--ochre:#e7b041;--sea:#2bb3a3;--ok:#3f9b4f;--bad:#c8322b;--bg:#2a1b14}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%}
+body{background:var(--bg);color:var(--sand);font:22px/1.25 "VT323",monospace;overflow-x:clip}
+button{font:inherit;cursor:pointer}
+button:focus-visible,input:focus-visible{outline:3px solid var(--sea);outline-offset:2px}
+.px{font-family:"Press Start 2P",monospace}
+#app{display:flex;flex-direction:column;min-height:100dvh}
+.hud{display:flex;align-items:center;gap:10px 18px;flex-wrap:wrap;padding:10px max(14px,2vw);background:var(--ink);border-bottom:4px solid var(--clay)}
+.logo{font:13px/1.3 "Press Start 2P",monospace;color:var(--ochre);margin-right:auto}
+.stat{display:flex;flex-direction:column;align-items:flex-start;line-height:1}
+.stat span{font-size:17px;color:#b9a27c}
+.stat b{font:13px "Press Start 2P",monospace;color:var(--sand);margin-top:4px;white-space:nowrap}
+.btn{background:var(--clay);color:var(--ink);border:3px solid var(--ink);box-shadow:3px 3px 0 var(--ink);padding:8px 14px;min-height:44px;font:12px/1.2 "Press Start 2P",monospace}
+.btn:hover{background:var(--ochre)}
+.btn:active{transform:translate(2px,2px);box-shadow:1px 1px 0 var(--ink)}
+.btn.alt{background:var(--sand)}
+.btn.sea{background:var(--sea)}
+.hud .btn{box-shadow:none;border-color:var(--clay)}
+.stage{flex:1;display:grid;grid-template-columns:minmax(0,1fr) 310px;min-height:0}
+.view{position:relative;min-height:420px;background:radial-gradient(ellipse at 50% 40%,#3b261b 0%,#1a110c 75%)}
+#cv{position:absolute;inset:0;width:100%;height:100%;touch-action:manipulation;cursor:pointer}
+.side{background:var(--sand);color:var(--ink);padding:18px 18px 22px;border-left:4px solid var(--ink);overflow:auto}
+.side h2{font:14px/1.5 "Press Start 2P",monospace;margin:0 0 6px}
+.side .sub{margin:0 0 14px;color:#6e4a2c}
+.side h3{font:11px "Press Start 2P",monospace;margin:16px 0 8px;color:var(--clay2)}
+#objList{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+#objList button{width:100%;text-align:left;display:flex;justify-content:space-between;gap:8px;align-items:center;background:#fff7e4;border:2px solid var(--ink);padding:6px 10px;min-height:44px;color:var(--ink)}
+#objList button:hover{background:#fff}
+#objList .tag{font:9px "Press Start 2P",monospace;padding:4px 5px;border:2px solid var(--ink);white-space:nowrap}
+.tag.done{background:var(--ok);color:#fff}.tag.lock{background:#b9ad97}.tag.todo{background:var(--ochre)}.tag.bonus{background:var(--sea)}.tag.open{background:var(--sea)}
+.ctl{font-size:19px;color:#6e4a2c;margin:16px 0 12px;line-height:1.2}
+#toast{position:absolute;left:50%;bottom:18px;transform:translateX(-50%);background:var(--ink);color:var(--sand);border:3px solid var(--ochre);padding:8px 14px;max-width:min(90%,520px);text-align:center;opacity:0;pointer-events:none;transition:opacity .2s}
+#toast.show{opacity:1}
+#card{position:absolute;inset:0;display:grid;place-items:center;pointer-events:none;opacity:0;transition:opacity .4s}
+#card.show{opacity:1}
+#card div{background:var(--ink);border:4px solid var(--clay);padding:18px 24px;text-align:center}
+#card small{display:block;font:11px "Press Start 2P",monospace;color:var(--ochre);margin-bottom:10px}
+#card strong{font:16px/1.5 "Press Start 2P",monospace;color:var(--sand)}
+.ov{position:fixed;inset:0;background:rgba(20,12,8,.72);display:grid;place-items:center;padding:16px;z-index:20}
+.ov[hidden]{display:none}
+.panel{background:var(--sand);color:var(--ink);border:4px solid var(--ink);box-shadow:8px 8px 0 var(--ink);width:min(680px,100%);max-height:calc(100dvh - 32px);overflow:auto;padding:0}
+.ph{display:flex;justify-content:space-between;align-items:center;gap:12px;background:var(--clay);border-bottom:4px solid var(--ink);padding:10px 14px}
+.ph h2{font:13px/1.5 "Press Start 2P",monospace;margin:0;color:var(--ink)}
+.pb{padding:16px 18px 20px}
+.pb p{margin:0 0 12px}
+.quote{background:#fff7e4;border:2px dashed var(--clay2);padding:10px 14px;margin:0 0 14px}
+.q{font-weight:bold;color:var(--clay2);margin:6px 0 10px}
+.opts{display:grid;gap:8px}
+.opt{text-align:left;background:#fff7e4;border:3px solid var(--ink);padding:8px 12px;min-height:44px;color:var(--ink)}
+.opt:hover:not([disabled]){background:#fff}
+.opt.no{background:#e9b3a8;text-decoration:line-through;cursor:default}
+.opt.yes{background:#a9d8a3}
+.fb{margin-top:12px;padding:10px 12px;border-left:6px solid var(--ink);background:#fff7e4}
+.fb.good{border-color:var(--ok)}.fb.bad{border-color:var(--bad)}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:14px}
+.sortrow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:center;padding:6px 0;border-bottom:2px dotted #c9b088}
+.seg{display:flex}
+.seg button{background:#fff7e4;border:3px solid var(--ink);padding:4px 8px;min-height:44px;font-size:19px;color:var(--ink)}
+.seg button+button{border-left:0}
+.seg button.on{background:var(--ink);color:var(--sand)}
+input.code{font:16px "Press Start 2P",monospace;padding:10px;border:3px solid var(--ink);background:#fff7e4;width:12em;max-width:100%;text-transform:uppercase;color:var(--ink)}
+.hint{margin-top:10px;color:#6e4a2c}
+.big{font:clamp(20px,5vw,34px)/1.3 "Press Start 2P",monospace;color:var(--clay2);margin:6px 0 14px}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px;margin:0 0 16px}
+.stats div{background:#fff7e4;border:2px solid var(--ink);padding:8px 10px}
+.stats span{display:block;font-size:18px;color:#6e4a2c}
+.stats b{font:13px "Press Start 2P",monospace}
+ul.how{margin:0 0 14px;padding-left:20px}
+#notes li{margin-bottom:6px}
+.chat{position:absolute;left:12px;right:12px;bottom:12px;display:flex;gap:8px;max-width:640px;margin:0 auto}
+.chat input{flex:1;font:20px "VT323",monospace;padding:8px 12px;border:3px solid var(--ink);background:#fffaf0;color:var(--ink);min-height:44px}
+#toast{bottom:74px}
+.tl,.cl{margin:0;padding:0;list-style:none;display:grid;gap:4px}
+.tl li{display:flex;justify-content:space-between;gap:8px;background:#fff7e4;border:2px solid var(--ink);padding:4px 8px;font-size:19px}
+.tl li.me{background:var(--ochre)}
+.tl li span:last-child{white-space:nowrap}
+.cl li{font-size:19px;line-height:1.15;border-bottom:1px dotted #c9b088;padding:3px 0;overflow-wrap:anywhere}
+.cl li b{color:var(--clay2);font-weight:normal}
+.empty{color:#8a6a48;font-size:18px}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.grid2 label{display:grid;gap:4px;font-weight:bold;color:var(--clay2)}
+input.fld{text-transform:none;font-size:14px;width:100%}
+details.adv{margin-top:12px}details.adv summary{cursor:pointer;color:#6e4a2c}
+@media(max-width:520px){.grid2{grid-template-columns:1fr}}
+@media(min-width:821px){#app{height:100dvh}.stage{grid-template-rows:minmax(0,1fr)}.view{min-height:0}}
+@media(max-width:820px){.stage{grid-template-columns:1fr}.view{min-height:62vh}.side{border-left:0;border-top:4px solid var(--ink)}}
+@media(max-width:480px){.logo{font-size:10px;width:100%}.stat b{font-size:11px}body{font-size:20px}}
+@media(prefers-reduced-motion:reduce){#toast,#card{transition:none}}
+</style>
+</head>
+<body>
+<div id="app">
+  <header class="hud">
+    <div class="logo">Escape the Lyceum</div>
+    <div class="stat"><span>Room</span><b id="hRoom">1 / 5</b></div>
+    <div class="stat"><span>Time</span><b id="hTime">00:00</b></div>
+    <div class="stat"><span>Hints</span><b id="hHints">0</b></div>
+    <div class="stat"><span>Team</span><b id="hTeam">-</b></div>
+    <div class="stat"><span>In room</span><b id="hHere">1</b></div>
+    <div class="stat"><span>Link</span><b id="hNet">...</b></div>
+    <button class="btn" id="bNotes" type="button">Notebook</button>
+    <a class="btn alt" href="../#logic" style="text-decoration:none;display:inline-flex;align-items:center">Lesson</a>
+  </header>
+  <div class="stage">
+    <div class="view">
+      <canvas id="cv" aria-label="The room. Click the floor to walk, click people and objects to inspect them."></canvas>
+      <div id="card"><div><small id="cardN"></small><strong id="cardT"></strong></div></div>
+      <div id="toast" role="status"></div>
+      <form id="chatF" class="chat" autocomplete="off"><input id="chatI" maxlength="120" placeholder="Say something to everyone in this room..." aria-label="Chat message"><button class="btn sea" type="submit">Say</button></form>
+    </div>
+    <aside class="side">
+      <h2 id="rName">Room</h2>
+      <p class="sub" id="rSub"></p>
+      <h3>In this room</h3>
+      <ul id="objList"></ul>
+      <h3>Teams</h3>
+      <ol id="teamList" class="tl"></ol>
+      <h3>Chat in this room</h3>
+      <ul id="chatLog" class="cl"></ul>
+      <p class="ctl">Click the floor to walk. Click a person or object to walk over and inspect it, or use the list above. Keyboard: arrow keys move, E talks to whatever is next to you.</p>
+      <p class="ctl">Your team shares its progress. A wrong answer adds 15 seconds to your team's time, a hint adds 30.</p>
+      <button class="btn alt" id="bRestart" type="button">Leave game</button>
+    </aside>
+  </div>
+</div>
+
+<div class="ov" id="intro">
+  <div class="panel">
+    <div class="ph"><h2>Escape the Lyceum</h2></div>
+    <div class="pb">
+      <p>Athens, 335 BCE. It's after dark at the Lyceum, Aristotle's school. You stayed late to argue, and now the doors have locked themselves.</p>
+      <p>They open only for good reasoning. Five rooms stand between you and the street: syllogisms, Ockham's razor, a priori and a posteriori, a hall full of sophists, and two guards. One guard always lies.</p>
+      <ul class="how">
+        <li>Everyone plays from their own computer. You'll see everyone in the same room as you, and you can chat.</li>
+        <li>Teammates type exactly the same team name. Your team shares its progress: when anyone solves something, the whole team has it.</li>
+        <li>Walk up to people and objects and solve what they ask. Some answers are clues for a door, so check the Notebook.</li>
+        <li>Talk it through before you click. Wrong answers add time to your whole team.</li>
+      </ul>
+      <div class="grid2">
+        <label>Your name<input id="pname" class="code fld" maxlength="16" autocomplete="off" placeholder="First name"></label>
+        <label>Team name<input id="team" class="code fld" maxlength="24" autocomplete="off" list="teamOpts" placeholder="The Stoics"></label>
+      </div>
+      <datalist id="teamOpts"></datalist>
+      <details class="adv"><summary>Session code</summary>
+        <p class="hint">Everyone in the club must use the same code. Today's date is filled in for you. Change it only to start a completely fresh game.</p>
+        <input id="scode" class="code fld" maxlength="30" autocomplete="off" aria-label="Session code">
+      </details>
+      <div class="row">
+        <button class="btn sea" id="bStart" type="button">Join</button>
+        <button class="btn alt" id="bCont" type="button" hidden>Continue</button>
+      </div>
+      <p class="hint" id="introNote"></p>
+    </div>
+  </div>
+</div>
+
+<div class="ov" id="dlg" hidden>
+  <div class="panel" role="dialog" aria-modal="true" aria-labelledby="dName">
+    <div class="ph"><h2 id="dName"></h2><button class="btn alt" id="dX" type="button">Close</button></div>
+    <div class="pb" id="dBody"></div>
+  </div>
+</div>
+
+<div class="ov" id="nb" hidden>
+  <div class="panel" role="dialog" aria-modal="true" aria-labelledby="nbT">
+    <div class="ph"><h2 id="nbT">Notebook</h2><button class="btn alt" id="nbX" type="button">Close</button></div>
+    <div class="pb"><ul id="notes"></ul></div>
+  </div>
+</div>
+
+<div class="ov" id="win" hidden>
+  <div class="panel">
+    <div class="ph"><h2>You escaped</h2></div>
+    <div class="pb">
+      <p id="wTeam"></p>
+      <div class="big" id="wTime"></div>
+      <div class="stats" id="wStats"></div>
+      <div class="quote">
+        <p><b>One last door, and it has no lock.</b></p>
+        <p>Every door tonight opened because you trusted logic: if the premises are true and the form is valid, the conclusion must follow. But how do you know logic itself works? Any proof you give will use logic. Is that a problem, or the end of the line?</p>
+        <p>(Lewis Carroll turned this into a story in 1895, "What the Tortoise Said to Achilles". Talk about it with your team.)</p>      </div>
+      <div class="row"><button class="btn sea" id="bAgain" type="button">Play again</button></div>
+    </div>
+  </div>
+</div>
+
+<script>
+{
+const TW=64,TH=32,WH=118,INK='#1d1410';
+const $=id=>document.getElementById(id);
+const cv=$('cv'),ctx=cv.getContext('2d');
+const RM=matchMedia('(prefers-reduced-motion: reduce)').matches;
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+const L={
+  player:{skin:'#c98c5f',hair:'#2b1a10',robe:'#2bb3a3',trim:'#f3e2bf'},
+  aristotle:{skin:'#e0a77a',hair:'#d9d4c7',beard:'#d9d4c7',robe:'#f1ece0',trim:'#2d5fa8',laurel:1},
+  ockham:{skin:'#e7b48c',hair:'#6b4a2a',robe:'#7a5332',trim:'#3e2a17',tonsure:1},
+  kant:{skin:'#efc6a3',hair:'#f4f1ea',robe:'#33415c',trim:'#c9a23f',wig:1},
+  s1:{skin:'#b97a4f',hair:'#1d1410',robe:'#b3312a',trim:'#e7b041'},
+  s2:{skin:'#e3b088',hair:'#a0522d',robe:'#2d5fa8',trim:'#f3e2bf',beard:'#a0522d'},
+  s3:{skin:'#8d5a3b',hair:'#1d1410',robe:'#e7b041',trim:'#b3312a',laurel:1},
+  s4:{skin:'#d69b6e',hair:'#5a3a22',robe:'#5d8a3a',trim:'#1d1410'},
+  s5:{skin:'#f0c9a5',hair:'#e0c070',robe:'#8e3b6e',trim:'#e7b041',beard:'#e0c070'},
+  s6:{skin:'#a86e46',hair:'#2b1a10',robe:'#f1ece0',trim:'#2bb3a3'},
+  gate:{skin:'#c48a5e',hair:'#3a2616',robe:'#4a3a2a',trim:'#c9a23f',beard:'#3a2616',helmet:1,spear:1},
+  guard1:{skin:'#d39a6c',hair:'#2b1a10',robe:'#7d1f1f',trim:'#c9a23f',helmet:1,spear:1},
+  guard2:{skin:'#9c6440',hair:'#2b1a10',robe:'#7d1f1f',trim:'#c9a23f',helmet:1,spear:1}
+};
+
+const ROOMS=[
+{name:'The Stoa of Syllogisms',sub:'Aristotle has carved four arguments into stone. Judge each one and the tablet gives up a letter. The door wants a word.',
+ w:8,h:8,start:[5,6],floor:['#e8cf9c','#dcbd84'],wl:'#c4612f',wr:'#a84d22',trim:INK,mark:'#e7b041',base:'#6e2f14',
+ windows:[{wall:'L',at:3},{wall:'R',at:2}],
+ objects:[
+  {id:'ari',type:'npc',look:'aristotle',x:4,y:4,title:'Aristotle',p:{type:'info',text:`<p>"Ah, a late student. I wrote the first book of logic, the <i>Prior Analytics</i>. Listen carefully."</p><p>"A <b>syllogism</b> is two premises and a conclusion. An argument is <b>valid</b> if, <i>supposing</i> the premises are true, the conclusion could not be false. It is <b>sound</b> if it is valid <i>and</i> the premises really are true."</p><p>"Judge my four tablets. Judge them by their shape, not by whether you like the conclusion."</p>`,note:'Aristotle: VALID = if the premises were true, the conclusion must be. SOUND = valid + premises actually true.'}},
+  {id:'t1',type:'tablet',x:1,y:2,title:'Tablet I',p:{type:'choice',text:`<div class="quote">All cats are mammals.<br>All dogs are mammals.<br>Therefore, all dogs are cats.</div>`,q:'Is this argument valid?',opts:['Valid','Invalid'],ans:1,
+   why:'Invalid. "Mammals" is the middle term, and it never connects cats to dogs. Both groups can sit inside "mammals" without overlapping at all. Logicians call this the undistributed middle.',
+   hint:'Draw it: a big circle for mammals. Do the cat circle and dog circle have to overlap?',reward:'Carved on the back of the tablet: the letter E.',note:'Tablet I: letter E'}},
+  {id:'t2',type:'tablet',x:1,y:5,title:'Tablet II',p:{type:'choice',text:`<div class="quote">All squares are triangles.<br>All triangles have five sides.<br>Therefore, all squares have five sides.</div>`,q:'Which describes this argument?',opts:['Valid and sound','Valid but unsound','Invalid'],ans:1,
+   why:'Valid but unsound. If both premises were true, the conclusion would have to be true, so the form is perfect. The premises are false, so the argument is not sound. Logic checks the shape of an argument. It can\'t check the facts for you.',
+   hint:'Pretend the premises are true for a second. Would the conclusion follow?',reward:'Carved on the back: the letter R.',note:'Tablet II: letter R'}},
+  {id:'t3',type:'tablet',x:3,y:1,title:'Tablet III',p:{type:'choice',text:`<div class="quote">No fish can climb trees.<br>Some pets are fish.<br>Therefore, some pets cannot climb trees.</div>`,q:'Is this argument valid?',opts:['Valid','Invalid'],ans:0,
+   why:'Valid. The pets that are fish are, being fish, non-climbers, so at least some pets can\'t climb trees. Medieval students learned this form by the name "Ferio".',
+   hint:'Focus on the pets that are fish. What do we know about all fish?',reward:'Carved on the back: the letter G.',note:'Tablet III: letter G'}},
+  {id:'t4',type:'tablet',x:6,y:2,title:'Tablet IV',p:{type:'choice',text:`<div class="quote">Socrates is a man.<br>Therefore, Socrates is mortal.</div><p>Part of this tablet has crumbled away. A premise is missing.</p>`,q:'Which missing premise makes the argument valid?',opts:['All men are mortal','Some men are mortal','All mortals are men','Socrates is old'],ans:0,
+   why:'"All men are mortal." "Some men are mortal" isn\'t enough, because Socrates might be one of the others. "All mortals are men" runs the wrong way. An argument with a hidden premise is called an enthymeme, and adverts use them all the time.',
+   hint:'The missing premise has to link "man" to "mortal" for every man, with no exceptions.',reward:'Carved on the back: the letter O.',note:'Tablet IV: letter O'}},
+  {type:'column',x:0,y:0},{type:'amphora',x:7,y:0},{type:'plant',x:0,y:7},{type:'amphora',x:7,y:7}
+ ],
+ doors:[{id:'d1',wall:'R',at:5,to:'next',title:'The bronze door',needs:['t1','t2','t3','t4'],locked:'Four empty slots sit above the lock. Judge all four tablets first.',
+  p:{type:'code',text:'<p>A bronze lock with four wheels. Engraved above it:</p><div class="quote">"The word that turns premises into a conclusion."</div>',accept:['ERGO'],
+   why:'ERGO: Latin for "therefore". As in Descartes: cogito, ergo sum.',hint:'Use the four letters from the tablets. It\'s Latin for "therefore", the word in "I think, ___ I am".'}}]
+},
+{name:'Ockham\'s Barbershop',sub:'A friar named William keeps a very famous razor. It shaves off assumptions you don\'t need.',
+ w:8,h:8,start:[6,6],floor:['#efe9dc','#3a332d'],wl:'#8f2d2a',wr:'#76231f',trim:'#f3e2bf',mark:'#8f2d2a',base:'#3d1210',
+ windows:[{wall:'R',at:2,broken:1},{wall:'L',at:3}],
+ objects:[
+  {id:'win',type:'plinth',item:'ball',x:2,y:1,title:'The broken window',p:{type:'choice',text:`<p>Evidence: the window is smashed. Glass lies on the floor <i>inside</i>. A muddy football sits among the glass. Outside the window is the school field.</p>`,q:'Which explanation does Ockham\'s razor favour?',
+   opts:['A football kicked from the field broke the window.','A burglar broke the window, stole nothing, and left a football to frame the students.','The glass shattered by itself just as a football happened to roll in.','A ghost who enjoys football.'],ans:0,
+   why:'All four explain the evidence. Only the first does it without piling on extra assumptions: no unseen burglar with odd motives, no huge coincidence, no ghosts. The razor doesn\'t prove the burglar story false. It tells you where to bet.',
+   hint:'Count what each story has to assume that you haven\'t actually seen.',reward:'Under the football you find a scrap of parchment: "Plurality should never be posited without necessity." (William of Ockham, c. 1287 to 1347)',note:'Under the football: "Plurality should never be posited without necessity."'}},
+  {id:'ock',type:'npc',look:'ockham',x:4,y:4,title:'Brother William of Ockham',p:{type:'choice',text:`<p>"People misuse my razor. Try this. Every night at exactly 9:00, the lights in this shop flicker."</p><div class="quote">H1: Things just happen. No explanation needed.<br>H2: The heater next door is on a timer for 9:00 and overloads a shared circuit.<br>H3: A punctual ghost touches the wiring every night.</div>`,q:'Which hypothesis does the razor actually pick?',
+   opts:['H1, because it assumes the least','H2','H3'],ans:1,
+   why:'H2. H1 looks simplest, but it explains nothing: it doesn\'t predict 9:00 at all. The razor removes unnecessary assumptions, not necessary ones. You want the simplest explanation that still explains all the evidence.',
+   hint:'A good explanation has to account for the 9:00, not just "flickering".',reward:'"Good. Simple, but no simpler," says William, and taps a sign on the door.',note:'William: the simplest explanation THAT STILL EXPLAINS the evidence.'}},
+  {id:'raz',type:'plinth',item:'razor',x:6,y:2,title:'The razor on its cushion',p:{type:'choice',text:'<p>A silver razor lies on a velvet cushion. The brass label is blank, waiting to be filled in.</p>',q:'Which is the best statement of Ockham\'s razor?',
+   opts:['The simplest explanation is always true.','Don\'t add entities or assumptions beyond what is needed to explain something.','The shortest sentence wins the argument.','Never believe in anything you can\'t see.'],ans:1,
+   why:'It\'s a rule of thumb for choosing between explanations, not a law of nature. Sometimes the truth really is complicated (ask a quantum physicist). The razor only says: don\'t make it more complicated than the evidence forces you to.',
+   hint:'The razor is about assumptions, not about length, and not about seeing.',reward:'The label now reads: "Do not multiply entities beyond necessity."',note:'Razor: do not multiply entities beyond necessity.'}},
+  {type:'pole',x:0,y:0},{type:'plant',x:0,y:2},{type:'amphora',x:7,y:7},{type:'pole',x:7,y:0}
+ ],
+ doors:[{id:'d2',wall:'L',at:5,to:'next',title:'The shop door',needs:['win','ock','raz'],locked:'A sign says CLOSED. Help Brother William first: the window, the flickering lights, and the razor.',
+  p:{type:'code',text:'<p>A wooden sign hangs on the door, with a slot for a number.</p><div class="quote">"How many unnecessary assumptions does the razor allow?"</div>',accept:['0','ZERO','NONE','NO','NOTHING'],
+   why:'Zero. Beyond necessity, none at all.',hint:'"Never posited without necessity." So how many beyond what\'s necessary?'}}]
+},
+{name:'The Library of Knowing',sub:'Some things you know by checking the world (a posteriori). Some you know just by thinking (a priori). Some arguments guarantee their conclusion (deduction). Others only make it likely (induction).',
+ w:9,h:9,start:[7,7],floor:['#9a6a40','#8a5c35'],wl:'#2f5566',wr:'#244454',trim:'#c9a23f',mark:'#244454',base:'#13262f',
+ windows:[{wall:'L',at:4}],
+ objects:[
+  {id:'shelf',type:'shelf',face:'y',x:3,y:0,title:'The two shelves',p:{type:'sort',text:'<p>The librarian\'s shelves are labelled A PRIORI (known without experience, just by reasoning) and A POSTERIORI (known through experience or observation). These books have been put back in a mess.</p>',cats:['a priori','a posteriori'],
+   items:[['All bachelors are unmarried.',0],['Water boils at 100°C at sea level.',1],['7 + 5 = 12',0],['Paris is the capital of France.',1],['Nothing can be red all over and green all over at the same time.',0],['There are no black swans.',1]],
+   why:'Definitions, maths and some necessary truths can be known from the armchair. Facts about the world need someone to go and look. Europeans "knew" there were no black swans until Dutch sailors reached Australia in 1697. That\'s the risk with a posteriori knowledge: the world can surprise you.',
+   hint:'For each one ask: could I know this with my eyes shut, just by thinking about what the words mean?',note:'A priori = known by reason alone. A posteriori = known by experience.'}},
+  {id:'desk',type:'desk',x:6,y:3,title:'The detective\'s desk',p:{type:'sort',text:'<p>A magnifying glass and a pile of case notes. Sort each argument. DEDUCTIVE: if the premises are true, the conclusion is guaranteed. INDUCTIVE: the premises make the conclusion likely, but not certain.</p>',cats:['deductive','inductive'],
+   items:[['Every swan I\'ve seen is white, so all swans are white.',1],['All metals conduct electricity. Copper is a metal. So copper conducts electricity.',0],['The sun has risen every morning in recorded history, so it will rise tomorrow.',1],['If it\'s Tuesday, we have club. It\'s Tuesday. So we have club.',0],['90% of people who saw the film loved it, so you\'ll probably love it.',1],['The key is in my bag or my coat. It\'s not in my bag. So it\'s in my coat.',0],['When I\'m hurt I wince and feel pain. My friend winces when hurt. So my friend feels pain too.',1]],
+   why:'Deduction gives certainty, but only spells out what\'s already in the premises. Induction tells you something new, at the cost of certainty. Fun fact: Sherlock Holmes calls his method "deduction", but most of it is induction, or inference to the best explanation.',
+   hint:'If the premises were all true, could the conclusion still turn out false? If yes, it\'s inductive.',note:'Deduction = guaranteed (if premises true). Induction = probable, adds new information.'}},
+  {id:'hen',type:'chicken',x:2,y:6,title:'The inductivist chicken',p:{type:'choice',text:'<p>"Bok! Every morning the farmer feeds me at 9:00. 364 days in a row! So tomorrow, day 365, he will feed me again. Logic!"</p>',q:'What is the best reply to the chicken?',
+   opts:['You\'re right. 364 cases prove it.','Past regularity makes it likely, but induction can never guarantee the future.','Induction is useless. Never trust it.','Chickens can\'t reason, so the argument doesn\'t count.'],ans:1,
+   why:'This is Bertrand Russell\'s chicken. On day 365 the farmer comes, but not with food. David Hume argued that we have no non-circular reason to think the future will resemble the past. Yet nobody can live without induction. That\'s the problem of induction.',
+   hint:'Option 4 attacks the speaker instead of the argument. Option 3 throws out all of science.',reward:'The chicken looks nervously at the door.',note:'Russell\'s chicken: induction can be very reasonable and still wrong. (Hume\'s problem of induction)'}},
+  {id:'kant',type:'npc',look:'kant',x:4,y:6,title:'Immanuel Kant',p:{type:'choice',text:'<p>"I walk at 3:30 every day, exactly. Now: I hold that <b>7 + 5 = 12</b> is <i>synthetic a priori</i>."</p>',q:'What does Kant mean?',
+   opts:['It\'s true by definition, like "bachelors are unmarried".','It tells us something new, yet we can know it without experience.','We learn it by counting apples, so it is really a posteriori.','It\'s neither true nor false.'],ans:1,
+   why:'For Kant, "12" isn\'t hidden inside the idea of "7 + 5" the way "unmarried" is hidden inside "bachelor", so the judgement is synthetic: it adds something. But we know it necessarily, without checking the world, so it\'s a priori. Whether such knowledge exists is still argued about today.',
+   hint:'"Synthetic" = adds new information. "A priori" = known without experience. Put the two together.',reward:'Kant mutters: "A Scotsman woke me from my dogmatic slumber. His book is on the reading stand."',note:'Kant: woken from his "dogmatic slumber" by a Scottish philosopher. His book is on the stand.'}},
+  {id:'book',type:'easel',x:1,y:4,title:'The reading stand',p:{type:'info',text:'<div class="quote"><i>An Enquiry Concerning Human Understanding</i> (1748)</div><p>The author\'s name on the spine is worn away, except for four letters:</p><p class="big" style="font-size:22px">H _ _ E</p><p>A pencilled note in the margin: "We cannot prove by reasoning that the future will resemble the past."</p>',note:'Book on the stand: An Enquiry Concerning Human Understanding (1748), author H _ _ E.'}},
+  {type:'shelf',face:'y',x:1,y:0},{type:'shelf',face:'y',x:2,y:0},{type:'shelf',face:'y',x:4,y:0},{type:'shelf',face:'y',x:5,y:0},{type:'shelf',face:'x',x:0,y:6},{type:'shelf',face:'x',x:0,y:7},{type:'plant',x:8,y:0}
+ ],
+ doors:[{id:'d3',wall:'L',at:2,to:'next',title:'The library door',needs:['shelf','desk','hen','kant'],locked:'The librarian won\'t let anyone out until the shelves, the desk, the chicken and Kant have all been dealt with.',
+  p:{type:'code',text:'<p>The lock has a row of letter tiles.</p><div class="quote">"Who woke Kant from his dogmatic slumber? (Surname.)"</div>',accept:['HUME','DAVIDHUME','DAVID HUME'],
+   why:'David Hume (1711 to 1776), the Scottish empiricist who wrote the Enquiry and posed the problem of induction.',hint:'Look at the reading stand. Four letters, Scottish, wrote about induction in 1748.'}}]
+},
+{name:'The Hall of Sophists',sub:'Six sophists, each with a slick argument and a broken one. Name the fallacy and they\'ll step aside. Then deal with the gatekeeper.',
+ w:9,h:9,start:[4,7],floor:['#7f8c97','#73808b'],wl:'#d9a63a',wr:'#bf8e2a',trim:INK,mark:'#d9a63a',base:'#5c4212',
+ windows:[{wall:'L',at:4},{wall:'R',at:7}],
+ objects:[
+  {id:'f1',type:'npc',look:'s1',x:1,y:2,title:'Gorgias the Loud',p:{type:'choice',text:'<div class="quote">"You can\'t trust Maya\'s argument about climate policy. She failed her driving test twice!"</div>',q:'Name the fallacy.',opts:['Ad hominem','Straw man','Slippery slope','Appeal to authority'],ans:0,
+   why:'Ad hominem ("against the person"): attacking the person instead of the argument. Maya\'s driving has nothing to do with whether her reasoning is good.',hint:'What is actually being criticised: the argument, or Maya?',note:'Ad hominem: attack the person, not the argument.'}},
+  {id:'f2',type:'npc',look:'s2',x:1,y:6,title:'Thrasymachus the Twister',p:{type:'choice',text:'<div class="quote">Sam: "We should sell fewer sugary drinks in the canteen."<br>Thrasymachus: "So Sam wants to ban every food we enjoy and turn school into a prison!"</div>',q:'Name the fallacy.',opts:['Straw man','Ad hominem','False dilemma','Bandwagon'],ans:0,
+   why:'Straw man: replacing someone\'s real claim with a weaker, sillier version that\'s easy to knock down. Sam said "fewer sugary drinks", not "ban all food".',hint:'Compare what Sam said with what Thrasymachus says Sam said.',note:'Straw man: distort the claim, then attack the distortion.'}},
+  {id:'f3',type:'npc',look:'s3',x:4,y:4,title:'Hippias the Hurried',p:{type:'choice',text:'<div class="quote">"If we let students choose one book for class, next they\'ll choose the exams, then they\'ll run the school, and then civilisation collapses."</div>',q:'Name the fallacy.',opts:['Slippery slope','Post hoc','Circular reasoning','Tu quoque'],ans:0,
+   why:'Slippery slope: claiming one small step will inevitably lead to a disaster, without showing why each step must follow from the last.',hint:'Is there any evidence that each step must cause the next?',note:'Slippery slope: small step, therefore catastrophe (no evidence for the chain).'}},
+  {id:'f4',type:'npc',look:'s4',x:7,y:3,title:'Prodicus the Lucky',p:{type:'choice',text:'<div class="quote">"I wore my lucky socks and we won the match. Then I wore them again, and we won again. These socks win matches."</div>',q:'Name the fallacy.',opts:['Post hoc ergo propter hoc','Appeal to nature','Straw man','Ad hominem'],ans:0,
+   why:'Post hoc ergo propter hoc ("after this, therefore because of this"): assuming that because B came after A, A caused B. Notice it\'s also very bad induction.',hint:'Coming first isn\'t the same as causing.',note:'Post hoc: it came after, so it must be caused by it.'}},
+  {id:'f5',type:'npc',look:'s5',x:6,y:7,title:'Protagoras the Certain',p:{type:'choice',text:'<div class="quote">"My scroll is completely true, because the scroll itself says it is true, and a completely true scroll would never lie."</div>',q:'Name the fallacy.',opts:['Circular reasoning','Appeal to popularity','Slippery slope','False dilemma'],ans:0,
+   why:'Circular reasoning (begging the question): the conclusion is hidden inside the premises. You only accept the premise if you already accept the conclusion.',hint:'Follow the argument round. Where does it end up?',note:'Circular: the conclusion is assumed in the premises.'}},
+  {id:'f6',type:'npc',look:'s6',x:2,y:8,title:'Callicles the Popular',p:{type:'choice',text:'<div class="quote">"Millions of people read their horoscope every day. So there must be something to astrology."</div>',q:'Name the fallacy.',opts:['Appeal to popularity (bandwagon)','Appeal to authority','Ad hominem','Post hoc'],ans:0,
+   why:'Appeal to popularity: how many people believe something tells you about people, not about whether it\'s true. Most people once believed the Sun orbited the Earth.',hint:'Is "lots of people believe it" evidence that it\'s true?',note:'Bandwagon: lots of people believe it, so it must be true.'}},
+  {id:'gate',type:'npc',look:'gate',x:5,y:1,title:'The Gatekeeper',needs:['f1','f2','f3','f4','f5','f6'],locked:'The Gatekeeper ignores you. "Come back when you have silenced all six sophists."',p:{type:'choice',text:'<p>The Gatekeeper raises his spear.</p><div class="quote">"Either you answer my riddle, which has no answer, or you stay in this hall FOREVER. Choose!"</div>',q:'What do you do?',
+   opts:['Accept your fate and sit down.','Try to answer the riddle that has no answer.','Point out that it\'s a false dilemma. There\'s a third option: walk through the door.','Mock his helmet.'],ans:2,
+   why:'False dilemma: presenting two options as the only ones when others exist. The Gatekeeper sighs and steps aside. (Mocking his helmet would just have been another ad hominem.)',hint:'Who says there are only two options?',reward:'He steps aside. The door is open.',note:'False dilemma: pretending only two options exist.'}},
+  {type:'column',x:0,y:0},{type:'column',x:8,y:0},{type:'amphora',x:0,y:4},{type:'plant',x:8,y:8}
+ ],
+ doors:[{id:'d4',wall:'R',at:4,to:'next',title:'The great door',needs:['gate'],locked:'The Gatekeeper blocks the way.'}]
+},
+{name:'The Two Doors',sub:'One door leads to the street. The other leads back into the dark, and costs you a minute. One guard always tells the truth. One always lies. You don\'t know which is which.',
+ w:7,h:7,start:[4,5],floor:['#4a4268','#423b5e'],wl:'#2d2747',wr:'#241f3b',trim:'#c9a23f',mark:'#2d2747',base:'#141126',stars:1,
+ windows:[],
+ objects:[
+  {id:'g1',type:'npc',look:'guard1',x:1,y:2,title:'The left guard',p:{type:'choice',text:'<p>"You may ask <b>one</b> question, to <b>one</b> of us. Choose your words carefully."</p>',q:'Which question guarantees you can find the way out?',
+   opts:['"Which door leads out?"','"Are you the one who tells the truth?"','"If I asked the other guard which door leads out, what would he say?"','"Is the sky blue?"'],ans:2,
+   why:'If you ask the truthful guard, he truthfully reports the liar\'s lie. If you ask the liar, he lies about the truthful guard\'s answer. Either way you hear the WRONG door. So whatever they say, take the other one. Questions 1 and 2 fail because you can\'t tell whether the answer is a lie. Question 4 tells you who is lying, but you\'ve then used up your only question.',
+   hint:'You need a question where the truth-teller and the liar give the same answer.',reward:'The guard thinks for a long moment. "He would tell you to take the door in the LEFT wall." Both doors unlock with a click. Choose well.',note:'Left guard, asked what the other guard would say: "He would tell you the door in the LEFT wall."'}},
+  {id:'g2',type:'npc',look:'guard2',x:4,y:1,title:'The right guard',p:{type:'info',text:'<p>"Don\'t look at me. My colleague answers the questions. We only answer one between us."</p><p>He might be lying. Then again, he might not.</p>'}},
+  {id:'liar',type:'easel',sign:1,x:5,y:4,bonus:1,title:'A strange sign (bonus)',p:{type:'choice',text:'<div class="quote" style="font-size:28px;text-align:center">THIS SENTENCE IS FALSE.</div>',q:'Is the sentence on the sign true or false?',
+   opts:['True','False','Neither: it\'s a paradox','It depends who wrote it'],ans:2,
+   why:'If it\'s true, then what it says holds, so it\'s false. If it\'s false, then what it says is wrong, so it\'s true. This is the Liar Paradox, around since the ancient Greeks (the Cretan Epimenides supposedly said "all Cretans are liars"). Some philosophers think it shows that not every sentence is either true or false.',
+   hint:'Try assuming it\'s true. Then try assuming it\'s false.',note:'Bonus: the Liar Paradox. "This sentence is false."'}},
+  {type:'amphora',x:0,y:0},{type:'amphora',x:6,y:0},{type:'column',x:0,y:6}
+ ],
+ doors:[
+  {id:'dL',wall:'L',at:3,to:'trap',title:'The door in the left wall',needs:['g1'],locked:'Sealed. Maybe ask a guard something first.'},
+  {id:'dR',wall:'R',at:3,to:'win',title:'The door in the right wall',needs:['g1'],locked:'Sealed. Maybe ask a guard something first.'}
+ ]}
+];
+
+/* shuffle choice options once per page load, so the answer isn't always in one spot */
+ROOMS.forEach(r=>r.objects.concat(r.doors).forEach(o=>{
+  const p=o.p;if(!p||p.type!=='choice')return;
+  const idx=p.opts.map((_,i)=>i);
+  for(let i=idx.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[idx[i],idx[j]]=[idx[j],idx[i]]}
+  p.order=idx;
+}));
+
+/* ---------- state ---------- */
+/* S = this player's view of their team's progress (shared via Firestore) + their own room.
+   ME = who this player is. Both are cached in localStorage so a refresh can rejoin. */
+const KEY='lyceum-escape-v2',MEKEY='lyceum-me-v1';
+const fresh=()=>({room:0,best:0,solved:[],notes:[],hints:0,pen:0,miss:0,start:0,end:0,hinted:[]});
+let S=fresh(),ME=null;
+try{const s=JSON.parse(localStorage.getItem(KEY));if(s&&s.start)S=Object.assign(fresh(),s)}catch(e){}
+try{ME=JSON.parse(localStorage.getItem(MEKEY))}catch(e){}
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(S));if(ME)localStorage.setItem(MEKEY,JSON.stringify(ME))}catch(e){}};
+
+/* ---------- multiplayer (Firestore) ----------
+   lyceum/{session}/teams/{teamId}    shared puzzle progress + timer, one doc per team
+   lyceum/{session}/players/{playerId} name, team, room and the tile they're walking to
+   lyceum/{session}/msgs/{auto}        chat lines (room-scoped on display)
+   Positions are written once per click (the destination), not per step: every client
+   walks the avatar there with the same pathfinding, which keeps Firestore reads low. */
+const FB={apiKey:"AIzaSyB5uYvuoebpDncKQ07gFfKaG8GBHKQ7Kf8",authDomain:"mvateacher.firebaseapp.com",projectId:"mvateacher",storageBucket:"mvateacher.firebasestorage.app",messagingSenderId:"370175866071",appId:"1:370175866071:web:6b5d765e294a12478cec92"};
+const NET={on:false,db:null,base:null,code:null,teamRef:null,unsubP:null,unsubT:null,unsubTeams:null,unsubM:null,teams:[],msgs:[],lastPush:0,pushT:0,want:null};
+const others=new Map();
+const today=()=>{const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')};
+const slug=s=>String(s).toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'').slice(0,30);
+const hash=s=>{let h=7;for(const c of String(s))h=(h*31+c.charCodeAt(0))|0;return Math.abs(h)};
+const TEAMC=['#2bb3a3','#b3312a','#2d5fa8','#e7b041','#5d8a3a','#8e3b6e','#d9733b','#f1ece0','#6a5acd','#3a332d'];
+const SKIN=['#f0c9a5','#e0a77a','#c98c5f','#a86e46','#8d5a3b','#6b4530'],HAIR=['#1d1410','#3a2616','#6b4a2a','#a0522d','#e0c070','#2b1a10'];
+const lookFor=(pid,tid)=>({skin:SKIN[hash(pid)%6],hair:HAIR[hash(pid+'h')%6],robe:TEAMC[hash(tid)%TEAMC.length],trim:'#f3e2bf'});
+let myLook=L.player;
+function setStatus(t,ok){const s=$('hNet');s.textContent=t;s.style.color=ok?'#7fe0a0':'#e9b3a8'}
+function netInit(){
+  if(NET.db)return true;
+  try{if(!window.firebase)throw new Error('firebase not loaded');if(!firebase.apps.length)firebase.initializeApp(FB);NET.db=firebase.firestore();return true}
+  catch(e){console.warn('lyceum: playing solo',e);setStatus('solo',false);return false}
+}
+const FV=()=>firebase.firestore.FieldValue;
+function netFail(e){console.warn('lyceum net',e);if(!NET.on)return;NET.on=false;setStatus('offline',false);toast('Lost the connection to the other players. You can keep playing on your own.',4200)}
+function tUpdate(u){if(NET.on&&NET.teamRef)NET.teamRef.update(u).catch(netFail)}
+function watchSession(code){
+  if(!netInit()||NET.code===code)return;
+  NET.code=code;NET.base=NET.db.collection('lyceum').doc(code);
+  NET.unsubTeams&&NET.unsubTeams();
+  NET.unsubTeams=NET.base.collection('teams').onSnapshot(s=>{NET.teams=s.docs.map(d=>Object.assign({id:d.id},d.data()));renderTeams();fillTeamList();if(!NET.on&&!$('intro').hidden)setStatus('ready',true)},e=>{console.warn(e);setStatus('blocked',false);$('introNote').textContent='Can\'t reach the club database, so you\'ll be playing solo. (Ask the club leader to check the Firebase rules.)'});
+}
+async function join(name,team,code,cont){
+  ME={id:(ME&&ME.id)||('p'+Math.random().toString(36).slice(2,10)),name,team,tid:slug(team)||('team-'+hash(team)),code};
+  if(!cont)S=fresh();
+  myLook=lookFor(ME.id,ME.tid);$('hTeam').textContent=team;save();
+  $('intro').hidden=true;modal=false;
+  if(netInit()){
+    try{
+      watchSession(code);
+      const ref=NET.base.collection('teams').doc(ME.tid);NET.teamRef=ref;
+      const snap=await Promise.race([ref.get(),new Promise((_,rej)=>setTimeout(()=>rej(new Error('timeout')),8000))]);
+      if(!snap.exists)await ref.set({name:team,solved:[],notes:[],hinted:[],hints:0,pen:0,miss:0,start:Date.now(),end:0,best:0});
+      else if(!cont)S.room=Math.min(snap.data().best||0,ROOMS.length-1);
+      NET.on=true;setStatus('online',true);
+      NET.unsubT&&NET.unsubT();
+      NET.unsubT=ref.onSnapshot(s=>{const d=s.data();if(!d)return;
+        ['solved','notes','hinted','hints','pen','miss','start','end','best'].forEach(k=>{if(d[k]!==undefined)S[k]=d[k]});
+        save();renderList();if(S.end&&$('win').hidden)showWin()},netFail);
+      NET.unsubM&&NET.unsubM();
+      NET.unsubM=NET.base.collection('msgs').orderBy('t','desc').limit(40).onSnapshot(s=>{NET.msgs=s.docs.map(d=>d.data()).reverse();renderChat()},netFail);
+    }catch(e){console.warn(e);NET.on=false;setStatus('solo',false);toast('Couldn\'t reach the other players, so you\'re playing solo.',4200)}
+  }
+  if(!S.start)S.start=Date.now();
+  save();loadRoom();
+}
+function watchRoom(){
+  others.clear();$('hHere').textContent='1';
+  NET.unsubP&&NET.unsubP();NET.unsubP=null;
+  if(!NET.on)return;
+  NET.unsubP=NET.base.collection('players').where('room','==',S.room).onSnapshot(s=>{
+    s.docChanges().forEach(ch=>{const id=ch.doc.id;if(id===ME.id)return;const d=ch.doc.data();
+      if(ch.type==='removed'){others.delete(id);return}
+      let a=others.get(id);
+      if(!a){a={id,x:d.x,y:d.y,tx:d.x,ty:d.y,gx:d.x,gy:d.y,path:[],face:1,back:false,ph:0};others.set(id,a)}
+      a.name=String(d.name||'?').slice(0,16);a.tid=d.tid;a.seen=d.seen||0;a.look=lookFor(id,d.tid||'');
+      if(d.x!==a.gx||d.y!==a.gy){a.gx=d.x;a.gy=d.y;const p=bfs(a.tx,a.ty,[[d.x,d.y]]);
+        if(p)a.path=p;else{a.x=a.tx=d.x;a.y=a.ty=d.y;a.path=[]}}
+    });
+    $('hHere').textContent=String(others.size+1);
+  },netFail);
+}
+function pushPos(x,y){
+  if(!NET.on||!ME)return;NET.want=[x,y];
+  const send=()=>{NET.pushT=0;NET.lastPush=Date.now();const[w,z]=NET.want;
+    NET.base.collection('players').doc(ME.id).set({name:ME.name,team:ME.team,tid:ME.tid,room:S.room,x:w,y:z,seen:Date.now()}).catch(netFail)};
+  const wait=300-(Date.now()-NET.lastPush);if(wait<=0)send();else if(!NET.pushT)NET.pushT=setTimeout(send,wait);
+}
+function leaveNet(){
+  if(NET.on&&ME)NET.base.collection('players').doc(ME.id).delete().catch(()=>{});
+  [NET.unsubP,NET.unsubT,NET.unsubM].forEach(u=>u&&u());NET.unsubP=NET.unsubT=NET.unsubM=null;NET.on=false;others.clear();
+}
+setInterval(()=>{if(NET.on&&ME)NET.base.collection('players').doc(ME.id).set({seen:Date.now()},{merge:true}).catch(netFail)},20000);
+addEventListener('pagehide',()=>{if(NET.on&&ME)NET.base.collection('players').doc(ME.id).delete().catch(()=>{})});
+function stepOthers(dt){others.forEach(a=>{const n=a.path[0];if(!n){a.ph=0;return}
+  const dx=n[0]-a.x,dy=n[1]-a.y,dist=Math.hypot(dx,dy),sp=3.6*dt,sx=dx-dy,sy=dx+dy;
+  if(Math.abs(sx)>.01)a.face=sx>0?1:-1;a.back=sy<-.01;a.ph+=dt*14;
+  if(dist<=sp){a.x=a.tx=n[0];a.y=a.ty=n[1];a.path.shift()}else{a.x+=dx/dist*sp;a.y+=dy/dist*sp}})}
+const teamTime=t=>t.start?((t.end||Date.now())-t.start)/1000+(t.pen||0):0;
+function renderTeams(){
+  const ol=$('teamList');ol.innerHTML='';
+  if(!NET.teams.length){const li=document.createElement('li');li.className='empty';li.textContent=NET.on?'No teams yet.':'Teams appear here when you\'re online.';ol.append(li);return}
+  const rank=[...NET.teams].sort((a,b)=>(b.end?1:0)-(a.end?1:0)||(a.end&&b.end?teamTime(a)-teamTime(b):0)||(b.best||0)-(a.best||0)||(b.solved||[]).length-(a.solved||[]).length);
+  rank.forEach((t,i)=>{const li=document.createElement('li');if(ME&&t.id===ME.tid)li.className='me';
+    const a=document.createElement('span'),b=document.createElement('span');
+    a.textContent=(i+1)+'. '+String(t.name||t.id).slice(0,24);
+    b.textContent=(t.end?'escaped ':'room '+Math.min((t.best||0)+1,ROOMS.length)+'/'+ROOMS.length+' ')+fmt(teamTime(t));
+    li.append(a,b);ol.append(li)});
+}
+function fillTeamList(){const dl=$('teamOpts');dl.innerHTML='';NET.teams.forEach(t=>{const o=document.createElement('option');o.value=String(t.name||'');dl.append(o)})}
+function renderChat(){
+  const ul=$('chatLog');ul.innerHTML='';const mine=NET.msgs.filter(m=>m.room===S.room).slice(-12);
+  if(!mine.length){const li=document.createElement('li');li.className='empty';li.textContent=NET.on?'Nobody has said anything in this room yet.':'Chat works when you\'re online.';ul.append(li);return}
+  mine.forEach(m=>{const li=document.createElement('li'),b=document.createElement('b');b.textContent=String(m.name||'?').slice(0,16)+': ';li.append(b,document.createTextNode(String(m.text||'').slice(0,120)));ul.append(li)});
+}
+const solved=id=>S.solved.includes(id);
+const needsMet=o=>!o.needs||o.needs.every(solved);
+const room=()=>ROOMS[S.room];
+const doorOpen=d=>needsMet(d)&&(!d.p||solved(d.id));
+const doorTile=d=>d.wall==='L'?[0,d.at]:[d.at,0];
+const interactive=o=>!!o.p;
+
+const P={x:0,y:0,tx:0,ty:0,path:[],arrive:null,pending:null,face:1,back:false,ph:0,moving:false};
+let modal=false,hover=null,hb=[],last=performance.now(),cardT=0;
+
+/* ---------- geometry ---------- */
+const iso=(a,b)=>[(a-b)*TW/2,(a+b)*TH/2];
+const pt=(a,b,z)=>{const q=iso(a,b);return[q[0],q[1]-z]};
+let view={s:1,ox:0,oy:0,d:1};
+function fit(){
+  const r=room(),d=devicePixelRatio||1,w=cv.clientWidth,h=cv.clientHeight;
+  cv.width=Math.round(w*d);cv.height=Math.round(h*d);
+  const x0=-r.h*TW/2-20,x1=r.w*TW/2+20,y0=-WH-40,y1=(r.w+r.h)*TH/2+24;
+  const s=Math.min(cv.width/(x1-x0),cv.height/(y1-y0))*0.96;
+  view={s,d,ox:(cv.width-(x1-x0)*s)/2-x0*s,oy:(cv.height-(y1-y0)*s)/2-y0*s};
+}
+const toWorld=(e)=>{const b=cv.getBoundingClientRect();return[((e.clientX-b.left)*view.d-view.ox)/view.s,((e.clientY-b.top)*view.d-view.oy)/view.s]};
+const toTile=(wx,wy)=>{const a=(wx/(TW/2)+wy/(TH/2))/2,b=(wy/(TH/2)-wx/(TW/2))/2;return[Math.floor(a),Math.floor(b)]};
+
+/* ---------- drawing helpers ---------- */
+function Rf(x,y,w,h,f,s=INK){ctx.fillStyle=f;ctx.fillRect(x,y,w,h);if(s){ctx.strokeStyle=s;ctx.lineWidth=1.5;ctx.strokeRect(x,y,w,h)}}
+function Pf(pts,f,s=INK,lw=1.5){ctx.beginPath();pts.forEach((p,i)=>i?ctx.lineTo(p[0],p[1]):ctx.moveTo(p[0],p[1]));ctx.closePath();if(f){ctx.fillStyle=f;ctx.fill()}if(s){ctx.strokeStyle=s;ctx.lineWidth=lw;ctx.lineJoin='round';ctx.stroke()}}
+function Ef(x,y,rx,ry,f,s=INK){ctx.beginPath();ctx.ellipse(x,y,rx,ry,0,0,Math.PI*2);if(f){ctx.fillStyle=f;ctx.fill()}if(s){ctx.strokeStyle=s;ctx.lineWidth=1.5;ctx.stroke()}}
+function Ln(a,b,c,w=1.5){ctx.strokeStyle=c;ctx.lineWidth=w;ctx.beginPath();ctx.moveTo(a[0],a[1]);ctx.lineTo(b[0],b[1]);ctx.stroke()}
+function prism(ax,ay,bx,by,z,h,top,left,right){
+  Pf([pt(ax,by,z),pt(bx,by,z),pt(bx,by,z+h),pt(ax,by,z+h)],left);
+  Pf([pt(bx,ay,z),pt(bx,by,z),pt(bx,by,z+h),pt(bx,ay,z+h)],right);
+  Pf([pt(ax,ay,z+h),pt(bx,ay,z+h),pt(bx,by,z+h),pt(ax,by,z+h)],top);
+}
+function person(cx,cy,K,ph,face,back){
+  ctx.save();ctx.translate(Math.round(cx),Math.round(cy));
+  Ef(0,0,15,6,'rgba(0,0,0,.28)',null);
+  ctx.scale(face,1);
+  const sw=Math.sin(ph)*3.5,lift=Math.abs(Math.sin(ph))*1.5;
+  Rf(-7,-16-(sw>0?2:0),5,14,K.skin);Rf(2,-16-(sw<0?2:0),5,14,K.skin);
+  Rf(-8,-4-(sw>0?2:0),7,3,'#4a2c18');Rf(2,-4-(sw<0?2:0),7,3,'#4a2c18');
+  ctx.translate(0,-lift);
+  if(K.spear){Ln([16,-8],[16,-100],INK,3);Pf([[12,-98],[20,-98],[16,-110]],'#d8d8d8')}
+  Rf(-15,-46-sw,5,20,K.skin);
+  Pf([[-11,-49],[11,-49],[14,-14],[-14,-14]],K.robe);
+  Rf(-14,-18,28,4,K.trim);
+  Pf([[-10,-48],[-5,-48],[11,-30],[11,-25]],K.trim);
+  Rf(10,-46+sw,5,20,K.skin);
+  Rf(-8,-67,16,18,K.skin);
+  if(back){Rf(-9,-70,18,17,K.hair)}
+  else{Rf(-9,-70,18,6,K.hair);Rf(-9,-66,4,9,K.hair);Rf(1,-61,2,3,INK,null);Rf(5,-61,2,3,INK,null);if(K.beard)Rf(-3,-56,12,8,K.beard)}
+  if(K.tonsure)Ef(0,-70,6,2.5,K.skin,null);
+  if(K.wig){Rf(-12,-66,5,10,K.hair);Rf(7,-66,5,10,K.hair)}
+  if(K.laurel)for(let i=-8;i<=6;i+=4)Rf(i,-72,3,3,'#5d8a3a',null);
+  if(K.helmet){Rf(-10,-75,20,9,'#c9a23f');Rf(-2,-84,4,10,'#b3312a')}
+  ctx.restore();
+}
+function chicken(cx,cy,t){
+  ctx.save();ctx.translate(cx,cy);const b=RM?0:Math.abs(Math.sin(t/260))*2;
+  Ef(0,0,12,5,'rgba(0,0,0,.28)',null);Ln([-3,-7],[-3,0],'#d9921f',2.5);Ln([3,-7],[3,0],'#d9921f',2.5);
+  ctx.translate(0,-b);
+  Pf([[-10,-18],[-20,-32],[-8,-24]],'#f4f1ea');Ef(0,-16,13,10,'#f4f1ea');Ef(9,-31,6,6,'#f4f1ea');
+  Pf([[6,-37],[9,-42],[12,-37]],'#c8322b');Pf([[14,-32],[20,-30],[14,-28]],'#e7b041');Rf(10,-33,2,2,INK,null);Pf([[-7,-18],[4,-21],[0,-12]],'#e6e1d6');
+  ctx.restore();
+}
+function bubble(x,y,kind,t){
+  y+=RM?0:Math.sin(t/320)*2.5;
+  const c=kind==='done'?'#3f9b4f':kind==='lock'?'#b9ad97':kind==='bonus'?'#2bb3a3':'#fffaf0';
+  Pf([[x-11,y-22],[x+11,y-22],[x+11,y-4],[x+3,y-4],[x,y+2],[x-3,y-4],[x-11,y-4]],c);
+  if(kind==='done'){Ln([x-5,y-13],[x-1,y-9],'#fff',3);Ln([x-1,y-9],[x+6,y-17],'#fff',3)}
+  else{ctx.fillStyle=INK;ctx.font='10px "Press Start 2P",monospace';ctx.textAlign='center';ctx.fillText(kind==='lock'?'…':'?',x+1,y-8)}
+}
+
+/* ---------- scene ---------- */
+function drawRoom(t){
+  const r=room();
+  ctx.setTransform(1,0,0,1,0,0);ctx.clearRect(0,0,cv.width,cv.height);
+  ctx.setTransform(view.s,0,0,view.s,view.ox,view.oy);
+  // walls
+  const wallQuad=(a,b,c,z0,z1,f,s=INK)=>{const A=c==='L'?pt(0,a,0):pt(a,0,0),B=c==='L'?pt(0,b,0):pt(b,0,0);Pf([[A[0],A[1]-z0],[B[0],B[1]-z0],[B[0],B[1]-z1],[A[0],A[1]-z1]],f,s)};
+  wallQuad(0,r.h,'L',0,WH,r.wl);wallQuad(0,r.w,'R',0,WH,r.wr);
+  wallQuad(0,r.h,'L',0,9,r.base);wallQuad(0,r.w,'R',0,9,r.base);
+  wallQuad(0,r.h,'L',WH-26,WH-12,r.trim);wallQuad(0,r.w,'R',WH-26,WH-12,r.trim);
+  for(let i=0;i<r.h*3;i++){const q=pt(0,(i+.5)/3,WH-19);Rf(q[0]-2,q[1]-2,4,4,r.mark,null)}
+  for(let i=0;i<r.w*3;i++){const q=pt((i+.5)/3,0,WH-19);Rf(q[0]-2,q[1]-2,4,4,r.mark,null)}
+  if(r.stars){ctx.fillStyle='#e7d9a8';for(let i=0;i<40;i++){const side=i%2,u=((i*37)%97)/97,z=20+((i*53)%61);const q=side?pt(u*r.w,0,z):pt(0,u*r.h,z);ctx.fillRect(q[0],q[1],2,2)}}
+  const tl=pt(0,0,WH);Ln(pt(0,0,0),tl,INK,2);Ln(pt(0,r.h,0),pt(0,r.h,WH),INK,2);Ln(pt(r.w,0,0),pt(r.w,0,WH),INK,2);
+  Ln(pt(0,r.h,WH),tl,'#fff3',3);Ln(tl,pt(r.w,0,WH),'#fff3',3);
+  // windows
+  r.windows.forEach(w=>{
+    const seg=(u,z)=>w.wall==='L'?pt(0,w.at+u,z):pt(w.at+u,0,z);
+    Pf([seg(.2,44),seg(.8,44),seg(.8,88),seg(.2,88)],r.stars?'#1a1730':'#253a5c');
+    const m=seg(.5,44),m2=seg(.5,88);Ln(m,m2,INK,2);Ln(seg(.2,66),seg(.8,66),INK,2);
+    Ef(seg(.35,76)[0],seg(.35,76)[1],2,2,'#f4ecd0',null);
+    if(w.broken){const c=seg(.45,60);Pf([[c[0]-7,c[1]-9],[c[0]+5,c[1]-12],[c[0]+9,c[1]+2],[c[0]-2,c[1]+9],[c[0]-9,c[1]+3]],'#0d1320');Ln([c[0],c[1]],seg(.75,82),'#cfe3f0',1);Ln([c[0],c[1]],seg(.25,50),'#cfe3f0',1)}
+  });
+  // floor
+  for(let x=0;x<r.w;x++)for(let y=0;y<r.h;y++)Pf([pt(x,y,0),pt(x+1,y,0),pt(x+1,y+1,0),pt(x,y+1,0)],r.floor[(x+y)%2],'rgba(0,0,0,.18)',1);
+  // doors
+  r.doors.forEach(d=>{
+    const seg=(u,z)=>d.wall==='L'?pt(0,d.at+u,z):pt(d.at+u,0,z);
+    const open=doorOpen(d);
+    Pf([seg(.12,0),seg(.88,0),seg(.88,82),seg(.12,82)],r.trim);
+    Pf([seg(.2,0),seg(.8,0),seg(.8,74),seg(.2,74)],open?'#0e0906':'#6e4325');
+    if(open){const [tx,ty]=doorTile(d);Pf([pt(tx,ty,0),pt(tx+1,ty,0),pt(tx+1,ty+1,0),pt(tx,ty+1,0)],'rgba(255,214,120,.28)',null)}
+    else{for(let u=.32;u<.8;u+=.16)Ln(seg(u,4),seg(u,70),'#4a2c18',1.5);const k=seg(.7,38);Ef(k[0],k[1],3,3,'#e7b041')}
+    d._hb=(()=>{const a=seg(.12,0),b=seg(.88,82);return[Math.min(a[0],b[0]),Math.min(a[1],b[1])-10,Math.max(a[0],b[0]),Math.max(a[1],b[1])]})();
+  });
+  // hover tile
+  if(hover&&!modal){const[x,y]=hover;if(x>=0&&y>=0&&x<r.w&&y<r.h)Pf([pt(x,y,0),pt(x+1,y,0),pt(x+1,y+1,0),pt(x,y+1,0)],'rgba(255,255,255,.12)','#fff8',2)}
+  // sprites by depth
+  const now=Date.now(),vis=[...others.values()].filter(a=>!a.seen||now-a.seen<60000);
+  const list=r.objects.map(o=>({d:o.x+o.y,o})).concat([{d:P.x+P.y+.01,p:1}],vis.map(a=>({d:a.x+a.y+.005,a}))).sort((a,b)=>a.d-b.d);
+  hb=[];const bubbles=[],tags=[],anchor={};
+  list.forEach(e=>{
+    if(e.p){const[cx,cy]=iso(P.x+.5,P.y+.5);person(cx,cy,myLook,P.ph,P.face,P.back);if(ME){tags.push([cx,cy-78,ME.name,1]);anchor[ME.id]=[cx,cy-92]}return}
+    if(e.a){const a=e.a,[cx,cy]=iso(a.x+.5,a.y+.5);person(cx,cy,a.look,a.ph,a.face,a.back);tags.push([cx,cy-78,a.name,0]);anchor[a.id]=[cx,cy-92];return}
+    const o=e.o,[cx,cy]=iso(o.x+.5,o.y+.5);let top=cy-60;
+    switch(o.type){
+      case'npc':{const[px]=iso(P.x+.5,P.y+.5);person(cx,cy,L[o.look],0,px>=cx?1:-1,false);top=cy-(L[o.look].spear?112:86);break}
+      case'chicken':chicken(cx,cy,t);top=cy-50;break;
+      case'tablet':prism(o.x+.15,o.y+.15,o.x+.85,o.y+.85,0,8,'#b5ad9c','#9a9283','#857e70');
+        prism(o.x+.28,o.y+.45,o.x+.72,o.y+.6,8,52,'#d6cfbf','#c7bfae','#a9a191');
+        for(let f=.25;f<.9;f+=.15)Ln(pt(o.x+.33,o.y+.6,8+52*f),pt(o.x+.67,o.y+.6,8+52*f),'#6f6758',1.5);top=cy-72;break;
+      case'shelf':{const fx=o.face==='x';const ax=fx?o.x+.25:o.x+.04,ay=fx?o.y+.04:o.y+.25,bx=fx?o.x+.75:o.x+.96,by=fx?o.y+.96:o.y+.75;
+        prism(ax,ay,bx,by,0,96,'#7a4e2e','#5e3a20','#4c2f19');
+        const cols=['#b3312a','#2d5fa8','#e7b041','#5d8a3a','#f1ece0','#8e3b6e'];
+        for(let s=0;s<4;s++){const z=8+s*22;for(let i=0;i<9;i++){const u=.08+i*.095;const a=fx?pt(bx,ay+u*(by-ay),z):pt(ax+u*(bx-ax),by,z);Ln(a,[a[0],a[1]-15-(i*7%5)],cols[(i+s*2+o.x)%6],5)}
+          Ln(fx?pt(bx,ay,z-2):pt(ax,by,z-2),fx?pt(bx,by,z-2):pt(bx,by,z-2),'#3a2414',2)}
+        top=cy-118;break}
+      case'desk':prism(o.x+.1,o.y+.2,o.x+.9,o.y+.8,0,26,'#9c6a3e','#7a4e2e','#5e3a20');
+        {const l=pt(o.x+.3,o.y+.4,26);Rf(l[0]-2,l[1]-18,4,18,'#c9a23f');Ef(l[0],l[1]-20,9,5,'#e7b041');Ef(l[0],l[1]-14,16,8,'rgba(255,220,120,.18)',null);
+         const m=pt(o.x+.62,o.y+.55,26);Ef(m[0],m[1]-3,7,4,'#cfe3f0');Ln([m[0]+6,m[1]-1],[m[0]+14,m[1]+3],INK,3);
+         const pp=pt(o.x+.5,o.y+.7,26);Pf([[pp[0]-10,pp[1]-2],[pp[0]+2,pp[1]-7],[pp[0]+12,pp[1]-2],[pp[0],pp[1]+3]],'#f3e2bf')}
+        top=cy-62;break;
+      case'plinth':prism(o.x+.22,o.y+.22,o.x+.78,o.y+.78,0,30,'#f1ece0','#d9d2c3','#bdb6a6');
+        {const c=pt(o.x+.5,o.y+.5,30);
+         if(o.item==='ball'){Ef(c[0],c[1]-9,9,9,'#f4f1ea');Pf([[c[0]-3,c[1]-12],[c[0]+3,c[1]-12],[c[0]+4,c[1]-7],[c[0],c[1]-4],[c[0]-4,c[1]-7]],INK,null);ctx.fillStyle='#cfe3f0';[[-16,4],[14,2],[-8,8],[10,8]].forEach(q=>ctx.fillRect(cy*0+cx+q[0],cy+q[1],4,2))}
+         else{Pf([[c[0]-14,c[1]-2],[c[0],c[1]-9],[c[0]+14,c[1]-2],[c[0],c[1]+5]],'#8f2d2a');Ln([c[0]-8,c[1]-1],[c[0]+8,c[1]-5],'#e6e6e6',3);Ln([c[0]+2,c[1]-3],[c[0]+8,c[1]+1],INK,3)}}
+        top=cy-66;break;
+      case'mirror':Rf(cx-3,cy-12,6,12,'#5e3a20');Pf([[cx-16,cy-6],[cx+16,cy-6],[cx+12,cy],[cx-12,cy]],'#5e3a20');
+        Ef(cx,cy-48,17,32,'#c9a23f');Ef(cx,cy-48,13,27,'#9fc3d6');Ln([cx-6,cy-64],[cx+2,cy-34],'#e8f4fa',2);top=cy-86;break;
+      case'easel':Ln([cx-12,cy-2],[cx-6,cy-58],'#5e3a20',3);Ln([cx+12,cy-2],[cx+6,cy-58],'#5e3a20',3);Ln([cx,cy+2],[cx,cy-40],'#5e3a20',3);
+        Pf([[cx-20,cy-72],[cx+20,cy-72],[cx+18,cy-40],[cx-18,cy-40]],o.sign?'#f1ece0':'#7a3b2a');
+        if(o.sign){ctx.fillStyle=INK;ctx.font='5px "Press Start 2P",monospace';ctx.textAlign='center';ctx.fillText('THIS',cx,cy-62);ctx.fillText('SENTENCE',cx,cy-54);ctx.fillText('IS FALSE',cx,cy-46)}
+        else{Rf(cx-14,cy-68,28,24,'#f3e2bf');for(let i=0;i<4;i++)Ln([cx-10,cy-62+i*5],[cx+10,cy-62+i*5],'#9a8660',1)}
+        top=cy-84;break;
+      case'column':case'pole':{Ef(cx,cy-2,15,7,'#d9d2c3');ctx.fillStyle=o.type==='pole'?'#f4f1ea':'#ece5d6';ctx.fillRect(cx-11,cy-112,22,110);
+        if(o.type==='pole'){ctx.save();ctx.beginPath();ctx.rect(cx-11,cy-112,22,110);ctx.clip();for(let i=-4;i<12;i++)Pf([[cx-11,cy-112+i*16],[cx+11,cy-124+i*16],[cx+11,cy-116+i*16],[cx-11,cy-104+i*16]],'#c8322b',null);ctx.restore()}
+        else{for(let i=-6;i<=6;i+=4)Ln([cx+i,cy-108],[cx+i,cy-4],'#c9c1b0',1)}
+        ctx.fillStyle='rgba(0,0,0,.16)';ctx.fillRect(cx+4,cy-112,7,110);ctx.strokeStyle=INK;ctx.lineWidth=1.5;ctx.strokeRect(cx-11,cy-112,22,110);
+        Rf(cx-16,cy-120,32,8,o.type==='pole'?'#c9a23f':'#e6dfcf');break}
+      case'amphora':{ctx.save();ctx.translate(cx,cy);Ef(0,0,12,5,'rgba(0,0,0,.25)',null);
+        ctx.strokeStyle=INK;ctx.lineWidth=3;ctx.beginPath();ctx.arc(-9,-38,6,Math.PI*.5,Math.PI*1.5);ctx.stroke();ctx.beginPath();ctx.arc(9,-38,6,-Math.PI*.5,Math.PI*.5);ctx.stroke();
+        ctx.beginPath();ctx.moveTo(-5,-46);ctx.bezierCurveTo(-6,-38,-17,-36,-15,-20);ctx.bezierCurveTo(-13,-8,-6,-3,-4,0);ctx.lineTo(4,0);ctx.bezierCurveTo(6,-3,13,-8,15,-20);ctx.bezierCurveTo(17,-36,6,-38,5,-46);ctx.closePath();
+        ctx.fillStyle='#c4612f';ctx.fill();ctx.lineWidth=1.5;ctx.stroke();ctx.save();ctx.clip();ctx.fillStyle=INK;ctx.fillRect(-20,-30,40,10);ctx.fillStyle='#c4612f';for(let i=-14;i<14;i+=6)ctx.fillRect(i,-27,3,4);ctx.restore();
+        Rf(-7,-50,14,4,INK,null);ctx.restore();break}
+      case'plant':prism(o.x+.32,o.y+.32,o.x+.68,o.y+.68,0,16,'#a84d22','#c4612f','#a84d22');
+        {const c=pt(o.x+.5,o.y+.5,16);Ln(c,[c[0],c[1]-26],'#5e3a20',3);[[0,-38,11],[-9,-30,8],[9,-31,8],[-3,-46,7],[6,-44,6]].forEach(q=>Ef(c[0]+q[0],c[1]+q[1],q[2],q[2]*.8,'#6f8f3a'));ctx.fillStyle='#3d4a1f';[[-4,-36],[5,-40],[-8,-29]].forEach(q=>ctx.fillRect(c[0]+q[0],c[1]+q[1],3,3))}
+        break;
+    }
+    if(interactive(o)){
+      hb.push({o,box:[cx-26,top+6,cx+26,cy+12],d:e.d});
+      bubbles.push([cx,top,!needsMet(o)?'lock':solved(o.id)?'done':o.bonus?'bonus':'todo']);
+    }
+  });
+  bubbles.forEach(b=>bubble(b[0],b[1],b[2],t));
+  // name tags
+  ctx.font='7px "Press Start 2P",monospace';ctx.textAlign='center';
+  tags.forEach(([x,y,name,mine])=>{const w=ctx.measureText(name).width+8;ctx.fillStyle=mine?'rgba(231,176,65,.92)':'rgba(29,20,16,.78)';ctx.fillRect(x-w/2,y-9,w,12);ctx.fillStyle=mine?INK:'#f3e2bf';ctx.fillText(name,x,y)});
+  // chat bubbles: the latest line from each speaker in this room, for 8 seconds
+  const said={};NET.msgs.forEach(m=>{if(m.room===S.room&&now-m.t<8000&&anchor[m.pid])said[m.pid]=m});
+  ctx.font='15px "VT323",monospace';
+  Object.values(said).forEach(m=>{const[x,y]=anchor[m.pid];const words=String(m.text).split(/\s+/),lines=[];let cur='';
+    words.forEach(w=>{if((cur+' '+w).trim().length>24){if(cur)lines.push(cur);cur=w.slice(0,24)}else cur=(cur+' '+w).trim()});if(cur)lines.push(cur);
+    const ls=lines.slice(0,3);if(lines.length>3)ls[2]=ls[2].slice(0,21)+'...';
+    const w=Math.max(...ls.map(l=>ctx.measureText(l).width))+14,h=ls.length*14+8,top=y-h-6;
+    Pf([[x-w/2,top],[x+w/2,top],[x+w/2,top+h],[x+5,top+h],[x,top+h+6],[x-5,top+h],[x-w/2,top+h]],'#fffaf0');
+    ctx.fillStyle=INK;ls.forEach((l,i)=>ctx.fillText(l,x,top+15+i*14))});
+}
+
+/* ---------- movement ---------- */
+const DIRS=[[1,0],[-1,0],[0,1],[0,-1],[1,1],[1,-1],[-1,1],[-1,-1]];
+const free=(x,y)=>{const r=room();return x>=0&&y>=0&&x<r.w&&y<r.h&&!r.objects.some(o=>o.x===x&&o.y===y)};
+function bfs(sx,sy,targets){
+  const k=(x,y)=>x+','+y,T=new Set(targets.map(t=>k(t[0],t[1]))),prev={},q=[[sx,sy]];prev[k(sx,sy)]=null;
+  while(q.length){const[x,y]=q.shift();
+    if(T.has(k(x,y))){const out=[];let c=k(x,y);while(c!==null){out.unshift(c.split(',').map(Number));c=prev[c]}return out.slice(1)}
+    for(const[dx,dy]of DIRS){const nx=x+dx,ny=y+dy,nk=k(nx,ny);if(nk in prev||!free(nx,ny))continue;if(dx&&dy&&(!free(x+dx,y)||!free(x,y+dy)))continue;prev[nk]=k(x,y);q.push([nx,ny])}}
+  return null;
+}
+function go(goal){if(P.moving){P.pending=goal;return}plan(goal)}
+function plan(goal){
+  const here=[P.tx,P.ty];
+  if(goal.tiles.some(t=>t[0]===here[0]&&t[1]===here[1])){goal.arrive&&goal.arrive();return}
+  const path=bfs(here[0],here[1],goal.tiles.filter(t=>free(t[0],t[1])));
+  if(!path){toast('You can\'t get there from here.');return}
+  P.path=path;P.arrive=goal.arrive;P.moving=true;
+  if(path.length){const e=path[path.length-1];pushPos(e[0],e[1])}
+}
+function step(dt){
+  if(!P.moving)return;
+  const n=P.path[0];if(!n){P.moving=false;return}
+  const dx=n[0]-P.x,dy=n[1]-P.y,dist=Math.hypot(dx,dy),sp=3.6*dt;
+  const sx=dx-dy,sy=dx+dy;if(Math.abs(sx)>.01)P.face=sx>0?1:-1;P.back=sy<-.01;
+  P.ph+=dt*14;
+  if(dist<=sp){P.x=n[0];P.y=n[1];P.tx=n[0];P.ty=n[1];P.path.shift();
+    if(P.pending){const g=P.pending;P.pending=null;P.moving=false;P.path=[];plan(g);return}
+    if(!P.path.length){P.moving=false;P.ph=0;const a=P.arrive;P.arrive=null;a&&a()}}
+  else{P.x+=dx/dist*sp;P.y+=dy/dist*sp}
+}
+const adj=o=>{const four=[[1,0],[-1,0],[0,1],[0,-1]].map(d=>[o.x+d[0],o.y+d[1]]).filter(t=>free(t[0],t[1]));return four.length?four:DIRS.map(d=>[o.x+d[0],o.y+d[1]]).filter(t=>free(t[0],t[1]))};
+function faceTo(x,y){const sx=(x-P.tx)-(y-P.ty),sy=(x-P.tx)+(y-P.ty);if(sx)P.face=sx>0?1:-1;P.back=sy<0}
+function useObj(o){go({tiles:adj(o),arrive:()=>{faceTo(o.x,o.y);openObj(o)}})}
+function useDoor(d){go({tiles:[doorTile(d)],arrive:()=>{doorOpen(d)?enter(d):openObj(d)}})}
+function arriveFloor(x,y){const d=room().doors.find(d=>{const t=doorTile(d);return t[0]===x&&t[1]===y});if(d&&doorOpen(d))enter(d)}
+
+/* ---------- rooms & flow ---------- */
+function loadRoom(showCard=true){
+  const r=room();const[sx,sy]=r.start;Object.assign(P,{x:sx,y:sy,tx:sx,ty:sy,path:[],moving:false,pending:null,arrive:null,back:true,face:-1});
+  fit();$('rName').textContent=r.name;$('rSub').textContent=r.sub;$('hRoom').textContent=(S.room+1)+' / '+ROOMS.length;renderList();
+  if(ME&&$('intro').hidden){watchRoom();pushPos(sx,sy)}renderChat();
+  if(showCard){$('cardN').textContent='Room '+(S.room+1)+' of '+ROOMS.length;$('cardT').textContent=r.name;$('card').classList.add('show');clearTimeout(cardT);cardT=setTimeout(()=>$('card').classList.remove('show'),1800)}
+}
+function enter(d){
+  if(d.to==='next'){S.room++;if(S.room>(S.best||0)){S.best=S.room;NET.on&&tUpdate({best:S.room})}save();loadRoom()}
+  else if(d.to==='trap'){S.pen+=60;S.miss++;save();NET.on&&tUpdate({pen:FV().increment(60),miss:FV().increment(1)});loadRoom(false);toast('Wrong door! You followed the guard\'s words instead of reasoning about them. +60 seconds for your team. Back to the middle of the room.',4200)}
+  else{if(!S.end){S.end=Date.now();NET.on&&tUpdate({end:S.end,best:ROOMS.length})}save();showWin()}
+}
+function renderList(){
+  const r=room(),ul=$('objList');ul.innerHTML='';
+  const row=(label,tag,cls,fn)=>{const li=document.createElement('li'),b=document.createElement('button');b.type='button';const s=document.createElement('span');s.textContent=label;const t=document.createElement('span');t.className='tag '+cls;t.textContent=tag;b.append(s,t);b.onclick=fn;li.append(b);ul.append(li)};
+  r.objects.filter(interactive).forEach(o=>row(o.title,!needsMet(o)?'later':solved(o.id)?(o.p.type==='info'?'read':'done'):o.bonus?'bonus':o.p.type==='info'?'talk':'to do',!needsMet(o)?'lock':solved(o.id)?'done':o.bonus?'bonus':'todo',()=>useObj(o)));
+  r.doors.forEach(d=>row(d.title,doorOpen(d)?'open':needsMet(d)?'lock':'locked',doorOpen(d)?'open':needsMet(d)?'todo':'lock',()=>useDoor(d)));
+}
+
+/* ---------- dialogs ---------- */
+function el(tag,cls,html){const e=document.createElement(tag);if(cls)e.className=cls;if(html!=null)e.innerHTML=html;return e}
+function closeDlg(){$('dlg').hidden=true;modal=false;renderList();cv.focus&&cv.focus()}
+function markSolved(o){
+  if(!solved(o.id)){S.solved.push(o.id);if(o.p.note&&!S.notes.includes(o.p.note))S.notes.push(o.p.note);save();
+    if(NET.on){const u={solved:FV().arrayUnion(o.id)};if(o.p.note)u.notes=FV().arrayUnion(o.p.note);tUpdate(u)}}
+  renderList();
+}
+function penalty(sec,msg){S.pen+=sec;S.miss++;save();NET.on&&tUpdate({pen:FV().increment(sec),miss:FV().increment(1)});toast(msg)}
+function openObj(o){
+  modal=true;$('dlg').hidden=false;$('dName').textContent=o.title;const body=$('dBody');body.innerHTML='';
+  if(!needsMet(o)){body.append(el('p',null,esc(o.locked||'Not yet.')));return}
+  const p=o.p;
+  if(!p){body.append(el('p',null,'It\'s open. Walk through.'));return}
+  body.append(el('div',null,p.text));
+  if(p.type==='info'){markSolved(o);if(p.note)body.append(el('p','hint','Added to your Notebook.'));return}
+  const fb=el('div','fb');fb.hidden=true;
+  const win=()=>{markSolved(o);fb.hidden=false;fb.className='fb good';fb.innerHTML='<b>Correct.</b> '+p.why+(p.reward?'<br><br>'+p.reward:'');
+    if(o.wall){fb.innerHTML+='<br><br>The door swings open. Walk through it.'}};
+  if(solved(o.id)){fb.hidden=false;fb.className='fb good';fb.innerHTML='<b>Solved.</b> '+p.why+(p.reward?'<br><br>'+p.reward:'');}
+  if(p.type==='choice'){
+    body.append(el('p','q',esc(p.q)));const box=el('div','opts');
+    p.order.forEach(i=>{const b=el('button','opt');b.type='button';b.textContent=p.opts[i];
+      if(solved(o.id)){b.disabled=true;if(i===p.ans)b.classList.add('yes')}
+      b.onclick=()=>{if(solved(o.id))return;if(i===p.ans){b.classList.add('yes');box.querySelectorAll('button').forEach(x=>x.disabled=true);win()}else{b.classList.add('no');b.disabled=true;penalty(15,'Not quite. +15 seconds.')}};box.append(b)});
+    body.append(box);
+  }else if(p.type==='sort'){
+    const picks=p.items.map((it,i)=>solved(o.id)?it[1]:-1);const wrap=el('div');
+    p.items.forEach((it,i)=>{const r=el('div','sortrow');r.append(el('span',null,esc(it[0])));const seg=el('div','seg');
+      p.cats.forEach((c,ci)=>{const b=el('button');b.type='button';b.textContent=c;if(picks[i]===ci)b.classList.add('on');b.disabled=solved(o.id);
+        b.onclick=()=>{picks[i]=ci;seg.querySelectorAll('button').forEach((x,xi)=>x.classList.toggle('on',xi===ci))};seg.append(b)});
+      r.append(seg);wrap.append(r)});
+    body.append(wrap);
+    if(!solved(o.id)){const row=el('div','row'),chk=el('button','btn sea','Check');chk.type='button';
+      chk.onclick=()=>{if(picks.includes(-1)){fb.hidden=false;fb.className='fb bad';fb.textContent='Sort every item first.';return}
+        const wrong=p.items.filter((it,i)=>picks[i]!==it[1]).length;
+        if(!wrong){wrap.querySelectorAll('button').forEach(x=>x.disabled=true);chk.remove();win()}
+        else{fb.hidden=false;fb.className='fb bad';fb.textContent=wrong+(wrong===1?' item is':' items are')+' on the wrong side. Talk it through and try again. (+15 seconds)';penalty(15,'+15 seconds.')}};
+      row.append(chk);body.append(row)}
+  }else if(p.type==='code'){
+    if(!solved(o.id)){const row=el('div','row'),inp=el('input','code');inp.setAttribute('aria-label','Answer');inp.autocomplete='off';const b=el('button','btn sea','Try it');b.type='button';
+      const tryIt=()=>{const v=inp.value.trim().toUpperCase().replace(/\s+/g,' ');if(!v)return;
+        if(p.accept.includes(v)||p.accept.includes(v.replace(/ /g,''))){inp.disabled=true;b.remove();win()}else{fb.hidden=false;fb.className='fb bad';fb.textContent='The lock doesn\'t budge. (+15 seconds)';penalty(15,'+15 seconds.')}};
+      b.onclick=tryIt;inp.onkeydown=e=>{if(e.key==='Enter')tryIt()};row.append(inp,b);body.append(row);setTimeout(()=>inp.focus(),30)}
+  }
+  body.append(fb);
+  if(p.hint&&!solved(o.id)){
+    const hk=o.id,h=el('p','hint');
+    if(S.hinted.includes(hk)){h.innerHTML='<b>Hint:</b> '+esc(p.hint);body.append(h)}
+    else{const row=el('div','row'),b=el('button','btn alt','Hint (+30s)');b.type='button';b.onclick=()=>{S.hints++;S.hinted.push(hk);S.pen+=30;save();NET.on&&tUpdate({hints:FV().increment(1),pen:FV().increment(30),hinted:FV().arrayUnion(hk)});row.replaceWith(Object.assign(h,{innerHTML:'<b>Hint:</b> '+esc(p.hint)}))};row.append(b);body.append(row)}
+  }
+}
+function showNotes(){const ul=$('notes');ul.innerHTML='';if(!S.notes.length)ul.append(el('li',null,'Nothing yet. Talk to people and solve things. Useful facts appear here.'));S.notes.forEach(n=>{const li=el('li');li.textContent=n;ul.append(li)});$('nb').hidden=false;modal=true}
+let toastT=0;function toast(m,ms=2600){const t=$('toast');t.textContent=m;t.classList.add('show');clearTimeout(toastT);toastT=setTimeout(()=>t.classList.remove('show'),ms)}
+const fmt=s=>{s=Math.max(0,Math.floor(s));return String(Math.floor(s/60)).padStart(2,'0')+':'+String(s%60).padStart(2,'0')};
+const elapsed=()=>S.start?((S.end||Date.now())-S.start)/1000+S.pen:0;
+function showWin(){
+  modal=true;$('dlg').hidden=true;$('nb').hidden=true;$('win').hidden=false;$('wTeam').textContent=((ME&&ME.team)||'Your team')+' reasoned their way out of the Lyceum.';
+  $('wTime').textContent=fmt(elapsed());const st=$('wStats');st.innerHTML='';
+  [['Wrong answers',S.miss],['Hints used',S.hints],['Penalty time',fmt(S.pen)],['Bonus paradox',solved('liar')?'solved':'missed']].forEach(([a,b])=>{const d=el('div');d.append(el('span',null,esc(a)),el('b',null,esc(b)));st.append(d)});
+}
+function startGame(){
+  const name=$('pname').value.trim().slice(0,16),team=$('team').value.trim().slice(0,24),code=($('scode').value.trim()||today()).slice(0,30);
+  if(!name||!team){$('introNote').textContent='Type your name and a team name first. Teammates must type the same team name.';return}
+  const same=ME&&ME.tid===slug(team)&&ME.code===code;
+  join(name,team,code,same);
+}
+function showIntro(){
+  $('intro').hidden=false;modal=true;$('win').hidden=true;$('dlg').hidden=true;
+  $('scode').value=(ME&&ME.code)||today();$('pname').value=(ME&&ME.name)||'';$('team').value=(ME&&ME.team)||'';
+  $('bCont').hidden=!(ME&&S.start);if(ME)$('bCont').textContent='Continue as '+ME.name;
+  watchSession($('scode').value);
+}
+
+/* ---------- input ---------- */
+cv.addEventListener('pointermove',e=>{const[wx,wy]=toWorld(e);hover=toTile(wx,wy);const over=hb.some(h=>wx>=h.box[0]&&wx<=h.box[2]&&wy>=h.box[1]&&wy<=h.box[3]);cv.style.cursor=over?'pointer':'default'});
+cv.addEventListener('pointerleave',()=>hover=null);
+cv.addEventListener('click',e=>{
+  if(modal)return;const[wx,wy]=toWorld(e);
+  const hit=hb.filter(h=>wx>=h.box[0]&&wx<=h.box[2]&&wy>=h.box[1]&&wy<=h.box[3]).sort((a,b)=>b.d-a.d)[0];
+  if(hit){useObj(hit.o);return}
+  const d=room().doors.find(d=>d._hb&&wx>=d._hb[0]&&wx<=d._hb[2]&&wy>=d._hb[1]&&wy<=d._hb[3]);
+  if(d){useDoor(d);return}
+  const[x,y]=toTile(wx,wy);if(free(x,y))go({tiles:[[x,y]],arrive:()=>arriveFloor(x,y)});
+});
+addEventListener('keydown',e=>{
+  if(e.key==='Escape'){if(!$('dlg').hidden)closeDlg();if(!$('nb').hidden){$('nb').hidden=true;modal=false}return}
+  if(modal||e.target.tagName==='INPUT')return;
+  const m={ArrowUp:[-1,-1],ArrowDown:[1,1],ArrowLeft:[-1,1],ArrowRight:[1,-1],w:[-1,-1],s:[1,1],a:[-1,1],d:[1,-1]}[e.key];
+  if(m){e.preventDefault();let nx=P.tx+m[0],ny=P.ty+m[1];if(!free(nx,ny)){if(free(P.tx+m[0],P.ty))ny=P.ty;else if(free(P.tx,P.ty+m[1]))nx=P.tx;else return}go({tiles:[[nx,ny]],arrive:()=>arriveFloor(nx,ny)});return}
+  if(e.key==='e'||e.key==='E'||e.key==='Enter'){
+    const r=room(),o=r.objects.filter(interactive).find(o=>Math.abs(o.x-P.tx)<=1&&Math.abs(o.y-P.ty)<=1);
+    if(o){faceTo(o.x,o.y);openObj(o);return}
+    const d=r.doors.find(d=>{const t=doorTile(d);return t[0]===P.tx&&t[1]===P.ty});if(d)doorOpen(d)?enter(d):openObj(d);
+  }
+});
+$('dX').onclick=closeDlg;$('dlg').addEventListener('click',e=>{if(e.target.id==='dlg')closeDlg()});
+$('bNotes').onclick=showNotes;$('nbX').onclick=()=>{$('nb').hidden=true;modal=false};
+$('bStart').onclick=startGame;$('team').onkeydown=e=>{if(e.key==='Enter')startGame()};
+$('scode').onchange=()=>watchSession($('scode').value.trim()||today());
+$('bCont').onclick=()=>join(ME.name,ME.team,ME.code,true);
+let armed=0;$('bRestart').onclick=()=>{const b=$('bRestart');if(!armed){armed=1;b.textContent='Tap again to leave';setTimeout(()=>{armed=0;b.textContent='Leave game'},3000);return}
+  armed=0;b.textContent='Leave game';leaveNet();setStatus('ready',true);showIntro()};
+$('bAgain').onclick=()=>{leaveNet();S=fresh();save();showIntro();$('team').value='';$('bCont').hidden=true;$('introNote').textContent='Pick a new team name to play again.'};
+$('chatF').onsubmit=e=>{e.preventDefault();const v=$('chatI').value.trim().slice(0,120);if(!v)return;
+  if(!NET.on||!ME){toast('Chat only works when you\'re connected to the other players.');return}
+  $('chatI').value='';NET.base.collection('msgs').add({pid:ME.id,name:ME.name,tid:ME.tid,room:S.room,text:v,t:Date.now()}).catch(netFail)};
+
+/* ---------- loop ---------- */
+const ro=new ResizeObserver(()=>fit());ro.observe(cv);
+let lastSec=-1;
+function frame(now){
+  const dt=Math.min(.05,(now-last)/1000);last=now;step(dt);stepOthers(dt);drawRoom(now);
+  const sec=Math.floor(elapsed());if(sec!==lastSec){lastSec=sec;$('hTime').textContent=fmt(sec);$('hHints').textContent=S.hints;renderTeams()}
+  requestAnimationFrame(frame);
+}
+renderTeams();renderChat();showIntro();loadRoom(false);requestAnimationFrame(frame);
+}
+</script>
+</body>
+</html>

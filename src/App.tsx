@@ -567,9 +567,13 @@ export default function App() {
                 >
                   Start Over
                 </button>
-                <div className="px-6 py-3 rounded-xl bg-indigo-600 text-white font-medium flex items-center justify-center">
-                  Deepened My Mind
-                </div>
+                <a
+                  href="#logic"
+                  className="px-6 py-3 rounded-xl bg-indigo-600 text-white font-medium flex items-center justify-center gap-2 hover:bg-indigo-500 transition-colors"
+                >
+                  Next session: Logic
+                  <ArrowRight className="w-4 h-4" />
+                </a>
               </div>
             </motion.div>
           )}
