@@ -1,0 +1,46 @@
+{
+  "rules": {
+    "secret": { ".read": false, ".write": false },
+    "agora": {
+      "$session": {
+        "rooms": {
+          ".read": "auth != null",
+          "$room": {
+            "players": {
+              "$uid": {
+                ".write": "auth != null && auth.uid === $uid",
+                ".validate": "newData.hasChildren(['n', 'x', 'y']) && newData.child('n').isString() && newData.child('n').val().length <= 16 && newData.child('x').isNumber() && newData.child('y').isNumber()"
+              }
+            },
+            "chat": {
+              "$msg": {
+                ".write": "auth != null && !data.exists() && newData.child('u').val() === auth.uid",
+                ".validate": "newData.hasChildren(['u', 'n', 'm', 'ts']) && newData.child('m').isString() && newData.child('m').val().length <= 120 && newData.child('n').isString() && newData.child('n').val().length <= 16"
+              }
+            }
+          }
+        },
+        "online": {
+          ".read": "auth != null",
+          "$uid": { ".write": "auth != null && auth.uid === $uid" }
+        },
+        "teams": {
+          ".read": "auth != null",
+          "$team": {
+            ".write": "auth != null",
+            ".validate": "newData.hasChild('name') && newData.child('name').isString() && newData.child('name').val().length <= 24"
+          }
+        },
+        "mod": {
+          ".read": "auth != null",
+          ".write": "auth != null && root.child('secret/leaderKey').exists() && root.child('agora').child($session).child('modauth').child(auth.uid).val() === root.child('secret/leaderKey').val()"
+        },
+        "modauth": {
+          "$uid": {
+            ".write": "auth != null && auth.uid === $uid && root.child('secret/leaderKey').exists() && newData.val() === root.child('secret/leaderKey').val()"
+          }
+        }
+      }
+    }
+  }
+}
