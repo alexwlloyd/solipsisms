@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>The Agora</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Press+Start+2P&family=VT323&display=swap">
+<style>
+/* The Agora: a free-roam isometric world for the philosophy club. Hub room + wings (escape rooms).
+   Same look as the Lyceum: black-glaze ink, terracotta, parchment, turquoise accent. */
+:root{color-scheme:dark;--ink:#1d1410;--clay:#c4612f;--clay2:#a84d22;--sand:#f3e2bf;--ochre:#e7b041;--sea:#2bb3a3;--ok:#3f9b4f;--bad:#c8322b;--bg:#2a1b14}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%}
+body{background:var(--bg);color:var(--sand);font:22px/1.25 "VT323",monospace;overflow-x:clip}
+button{font:inherit;cursor:pointer}
+button:focus-visible,input:focus-visible{outline:3px solid var(--sea);outline-offset:2px}
+#app{display:flex;flex-direction:column;min-height:100dvh}
+.hud{display:flex;align-items:center;gap:10px 18px;flex-wrap:wrap;padding:10px max(14px,2vw);background:var(--ink);border-bottom:4px solid var(--clay)}
+.logo{font:13px/1.3 "Press Start 2P",monospace;color:var(--ochre);margin-right:auto}
+.stat{display:flex;flex-direction:column;align-items:flex-start;line-height:1}
+.stat span{font-size:17px;color:#b9a27c}
+.stat b{font:13px "Press Start 2P",monospace;color:var(--sand);margin-top:4px;white-space:nowrap;max-width:14em;overflow:hidden;text-overflow:ellipsis}
+.btn{background:var(--clay);color:var(--ink);border:3px solid var(--ink);box-shadow:3px 3px 0 var(--ink);padding:8px 14px;min-height:44px;font:12px/1.2 "Press Start 2P",monospace;text-decoration:none;display:inline-flex;align-items:center}
+.btn:hover{background:var(--ochre)}
+.btn:active{transform:translate(2px,2px);box-shadow:1px 1px 0 var(--ink)}
+.btn.alt{background:var(--sand)}
+.btn.sea{background:var(--sea)}
+.btn.sm{min-height:36px;padding:4px 8px;font-size:10px;box-shadow:2px 2px 0 var(--ink)}
+.btn[disabled]{opacity:.5;cursor:default}
+.hud .btn{box-shadow:none;border-color:var(--clay)}
+.stage{flex:1;display:grid;grid-template-columns:minmax(0,1fr) 320px;min-height:0}
+.view{position:relative;min-height:420px;background:radial-gradient(ellipse at 50% 40%,#3b261b 0%,#1a110c 75%)}
+#cv{position:absolute;inset:0;width:100%;height:100%;touch-action:manipulation;cursor:pointer}
+.side{background:var(--sand);color:var(--ink);padding:18px 18px 22px;border-left:4px solid var(--ink);overflow:auto}
+.side h2{font:14px/1.5 "Press Start 2P",monospace;margin:0 0 6px}
+.side .sub{margin:0 0 14px;color:#6e4a2c}
+.side h3{font:11px "Press Start 2P",monospace;margin:18px 0 8px;color:var(--clay2)}
+#objList{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+#objList button{width:100%;text-align:left;display:flex;justify-content:space-between;gap:8px;align-items:center;background:#fff7e4;border:2px solid var(--ink);padding:6px 10px;min-height:44px;color:var(--ink)}
+#objList button:hover{background:#fff}
+.tag{font:9px "Press Start 2P",monospace;padding:4px 5px;border:2px solid var(--ink);white-space:nowrap}
+.tag.done{background:var(--ok);color:#fff}.tag.lock{background:#b9ad97}.tag.todo{background:var(--ochre)}.tag.bonus,.tag.open{background:var(--sea)}
+.ctl{font-size:19px;color:#6e4a2c;margin:16px 0 12px;line-height:1.2}
+#toast{position:absolute;left:50%;bottom:74px;transform:translateX(-50%);background:var(--ink);color:var(--sand);border:3px solid var(--ochre);padding:8px 14px;max-width:min(90%,520px);text-align:center;opacity:0;pointer-events:none;transition:opacity .2s}
+#toast.show{opacity:1}
+#ann{position:absolute;left:50%;top:14px;transform:translateX(-50%);background:var(--ochre);color:var(--ink);border:4px solid var(--ink);box-shadow:5px 5px 0 var(--ink);padding:8px 16px;max-width:min(92%,600px);text-align:center;font-size:24px}
+#ann small{display:block;font:9px "Press Start 2P",monospace;margin-bottom:4px}
+#ann[hidden]{display:none}
+#card{position:absolute;inset:0;display:grid;place-items:center;pointer-events:none;opacity:0;transition:opacity .4s}
+#card.show{opacity:1}
+#card div{background:var(--ink);border:4px solid var(--clay);padding:18px 24px;text-align:center}
+#card small{display:block;font:11px "Press Start 2P",monospace;color:var(--ochre);margin-bottom:10px}
+#card strong{font:16px/1.5 "Press Start 2P",monospace;color:var(--sand)}
+.ov{position:fixed;inset:0;background:rgba(20,12,8,.72);display:grid;place-items:center;padding:16px;z-index:20}
+.ov[hidden]{display:none}
+.panel{background:var(--sand);color:var(--ink);border:4px solid var(--ink);box-shadow:8px 8px 0 var(--ink);width:min(700px,100%);max-height:calc(100dvh - 32px);overflow:auto}
+.ph{display:flex;justify-content:space-between;align-items:center;gap:12px;background:var(--clay);border-bottom:4px solid var(--ink);padding:10px 14px}
+.ph h2{font:13px/1.5 "Press Start 2P",monospace;margin:0;color:var(--ink)}
+.pb{padding:16px 18px 20px}
+.pb p{margin:0 0 12px}
+.quote{background:#fff7e4;border:2px dashed var(--clay2);padding:10px 14px;margin:0 0 14px}
+.q{font-weight:bold;color:var(--clay2);margin:6px 0 10px}
+.opts{display:grid;gap:8px}
+.opt{text-align:left;background:#fff7e4;border:3px solid var(--ink);padding:8px 12px;min-height:44px;color:var(--ink)}
+.opt:hover:not([disabled]){background:#fff}
+.opt.no{background:#e9b3a8;text-decoration:line-through;cursor:default}
+.opt.yes{background:#a9d8a3}
+.fb{margin-top:12px;padding:10px 12px;border-left:6px solid var(--ink);background:#fff7e4}
+.fb.good{border-color:var(--ok)}.fb.bad{border-color:var(--bad)}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:14px}
+.sortrow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:center;padding:6px 0;border-bottom:2px dotted #c9b088}
+.seg{display:flex;flex-wrap:wrap}
+.seg button{background:#fff7e4;border:3px solid var(--ink);padding:4px 8px;min-height:44px;font-size:19px;color:var(--ink)}
+.seg button+button{border-left:0}
+.seg button.on{background:var(--ink);color:var(--sand)}
+input.code{font:16px "Press Start 2P",monospace;padding:10px;border:3px solid var(--ink);background:#fff7e4;width:12em;max-width:100%;text-transform:uppercase;color:var(--ink)}
+input.fld{text-transform:none;font-size:14px;width:100%}
+.hint{margin-top:10px;color:#6e4a2c}
+.big{font:clamp(20px,5vw,34px)/1.3 "Press Start 2P",monospace;color:var(--clay2);margin:6px 0 14px}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px;margin:0 0 16px}
+.stats div{background:#fff7e4;border:2px solid var(--ink);padding:8px 10px}
+.stats span{display:block;font-size:18px;color:#6e4a2c}
+.stats b{font:13px "Press Start 2P",monospace}
+ul.how{margin:0 0 14px;padding-left:20px}
+#notes li{margin-bottom:6px}
+.chat{position:absolute;left:12px;right:12px;bottom:12px;display:flex;gap:8px;max-width:640px;margin:0 auto}
+.chat input{flex:1;font:20px "VT323",monospace;padding:8px 12px;border:3px solid var(--ink);background:#fffaf0;color:var(--ink);min-height:44px}
+.tl,.cl,.ol{margin:0;padding:0;list-style:none;display:grid;gap:4px}
+.tl li{display:flex;justify-content:space-between;gap:8px;background:#fff7e4;border:2px solid var(--ink);padding:4px 8px;font-size:19px}
+.tl li.me{background:var(--ochre)}
+.tl li span:last-child{white-space:nowrap}
+.cl li,.ol li{font-size:19px;line-height:1.15;border-bottom:1px dotted #c9b088;padding:3px 0;overflow-wrap:anywhere}
+.cl li b,.ol li b{color:var(--clay2);font-weight:normal}
+.cl li.sys{color:#2d5fa8}
+.ol li{display:flex;justify-content:space-between;gap:8px;align-items:center}
+.empty{color:#8a6a48;font-size:18px}
+.maker{display:grid;grid-template-columns:130px minmax(0,1fr);gap:14px;align-items:start;margin:8px 0 4px}
+#pv{width:130px;height:160px;background:#e8cf9c;border:3px solid var(--ink)}
+.mrow{margin-bottom:8px}
+.mrow>span{display:block;font-weight:bold;color:var(--clay2)}
+.sw{display:flex;flex-wrap:wrap;gap:4px}
+.sw button{width:32px;height:32px;border:3px solid var(--ink);padding:0}
+.sw button.on{outline:3px solid var(--sea);outline-offset:1px}
+.sw.txt button{width:auto;height:auto;min-height:32px;padding:2px 8px;background:#fff7e4;font-size:18px;color:var(--ink)}
+.sw.txt button.on{background:var(--ink);color:var(--sand);outline:none}
+label.f{display:grid;gap:4px;font-weight:bold;color:var(--clay2)}
+details.adv{margin-top:12px}details.adv summary{cursor:pointer;color:#6e4a2c}
+.lead{margin-top:16px;padding-top:12px;border-top:2px dotted #c9b088;display:flex;gap:8px;flex-wrap:wrap}
+@media(max-width:560px){.maker{grid-template-columns:1fr}#pv{justify-self:center}}
+@media(min-width:821px){#app{height:100dvh}.stage{grid-template-rows:minmax(0,1fr)}.view{min-height:0}}
+@media(max-width:820px){.stage{grid-template-columns:1fr}.view{min-height:62vh}.side{border-left:0;border-top:4px solid var(--ink)}}
+@media(max-width:480px){.logo{font-size:10px;width:100%}.stat b{font-size:11px}body{font-size:20px}}
+@media(prefers-reduced-motion:reduce){#toast,#card{transition:none}}
+</style>
+</head>
+<body>
+<div id="app">
+  <header class="hud">
+    <div class="logo">The Agora</div>
+    <div class="stat"><span>Room</span><b id="hRoom">-</b></div>
+    <div class="stat"><span>Here</span><b id="hHere">1</b></div>
+    <div class="stat"><span>Online</span><b id="hOnline">-</b></div>
+    <div class="stat"><span>Team</span><b id="hTeam">-</b></div>
+    <div class="stat"><span>Team time</span><b id="hTime">--:--</b></div>
+    <div class="stat"><span>Link</span><b id="hNet">...</b></div>
+    <button class="btn" id="bNotes" type="button">Notebook</button>
+    <a class="btn alt" href="../#logic">Lesson</a>
+  </header>
+  <div class="stage">
+    <div class="view">
+      <canvas id="cv" aria-label="The room. Click the floor to walk, click people and objects to inspect them."></canvas>
+      <div id="card"><div><small id="cardN"></small><strong id="cardT"></strong></div></div>
+      <div id="ann" role="status" hidden><small>From the club leader</small><span id="annT"></span></div>
+      <div id="toast" role="status"></div>
+      <form id="chatF" class="chat" autocomplete="off"><input id="chatI" maxlength="120" placeholder="Say something to everyone in this room..." aria-label="Chat message"><button class="btn sea" type="submit">Say</button></form>
+    </div>
+    <aside class="side">
+      <h2 id="rName">Room</h2>
+      <p class="sub" id="rSub"></p>
+      <div id="wingBox" hidden><button class="btn alt sm" id="bHub" type="button">Back to the Agora</button></div>
+      <h3>In this room</h3>
+      <ul id="objList"></ul>
+      <h3>Chat in this room</h3>
+      <ul id="chatLog" class="cl"></ul>
+      <h3>Teams</h3>
+      <ol id="teamList" class="tl"></ol>
+      <div class="row" style="margin-top:8px"><button class="btn alt sm" id="bTeam" type="button">Pick a team</button></div>
+      <h3>Who's online</h3>
+      <ul id="onList" class="ol"></ul>
+      <p class="ctl">Click the floor to walk. Click a person or object to walk over and inspect it, or use the list above. Keyboard: arrow keys move, E talks to whatever is next to you.</p>
+      <p class="ctl">In an escape room your team shares its progress. A wrong answer adds 15 seconds to your team's time, a hint adds 30.</p>
+      <div class="lead"><button class="btn alt sm" id="bLeave" type="button">Leave</button><button class="btn alt sm" id="bLead" type="button">Club leader</button></div>
+    </aside>
+  </div>
+</div>
+
+<div class="ov" id="intro">
+  <div class="panel">
+    <div class="ph"><h2>The Agora</h2></div>
+    <div class="pb">
+      <p>The club's meeting place: an open square in ancient Athens with doors to new rooms. Walk around, talk to everyone who is here, and go through a door with your team. No account needed, just a name.</p>
+      <div class="maker">
+        <canvas id="pv" width="260" height="320" aria-label="Your character"></canvas>
+        <div>
+          <label class="f">Your name<input id="pname" class="code fld" maxlength="16" autocomplete="off" placeholder="First name"></label>
+          <div class="mrow" style="margin-top:10px"><span>Robe</span><div class="sw" id="swR"></div></div>
+          <div class="mrow"><span>Skin</span><div class="sw" id="swS"></div></div>
+          <div class="mrow"><span>Hair</span><div class="sw" id="swH"></div></div>
+          <div class="mrow"><span>Extra</span><div class="sw txt" id="swE"></div></div>
+        </div>
+      </div>
+      <details class="adv"><summary>Session code</summary>
+        <p class="hint">Everyone in the club must use the same code. Today's date is filled in for you. Change it only to start a completely fresh world (new teams, empty chat).</p>
+        <input id="scode" class="code fld" maxlength="30" autocomplete="off" aria-label="Session code">
+      </details>
+      <div class="row"><button class="btn sea" id="bJoin" type="button">Enter the Agora</button></div>
+      <p class="hint" id="introNote"></p>
+    </div>
+  </div>
+</div>
+
+<div class="ov" id="dlg" hidden>
+  <div class="panel" role="dialog" aria-modal="true" aria-labelledby="dName">
+    <div class="ph"><h2 id="dName"></h2><button class="btn alt" id="dX" type="button">Close</button></div>
+    <div class="pb" id="dBody"></div>
+  </div>
+</div>
+
+<div class="ov" id="nb" hidden>
+  <div class="panel" role="dialog" aria-modal="true" aria-labelledby="nbT">
+    <div class="ph"><h2 id="nbT">Notebook</h2><button class="btn alt" id="nbX" type="button">Close</button></div>
+    <div class="pb"><ul id="notes"></ul></div>
+  </div>
+</div>
+
+<div class="ov" id="win" hidden>
+  <div class="panel">
+    <div class="ph"><h2>You escaped</h2></div>
+    <div class="pb">
+      <p id="wTeam"></p>
+      <div class="big" id="wTime"></div>
+      <div class="stats" id="wStats"></div>
+      <div class="quote">
+        <p><b>One last door, and it has no lock.</b></p>
+        <p>Every door tonight opened because you trusted logic: if the premises are true and the form is valid, the conclusion must follow. But how do you know logic itself works? Any proof you give will use logic. Is that a problem, or the end of the line?</p>
+        <p>(Lewis Carroll turned this into a story in 1895, "What the Tortoise Said to Achilles". Talk about it with your team.)</p>
+      </div>
+      <div class="row"><button class="btn sea" id="bWinHub" type="button">Back to the Agora</button></div>
+    </div>
+  </div>
+</div>
+
+<script type="module" src="engine.js"></script>
+</body>
+</html>
