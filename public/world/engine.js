@@ -5,8 +5,11 @@
      rooms/{room}/players/{uid}  {n name, x, y destination tile, k look, t team}  removed on disconnect
      rooms/{room}/chat/{push}    {u uid, n name, m text, ts}                       last 30 are shown
      online/{uid}                {n, r room, k, t}                                 removed on disconnect
-     teams/{teamId}              {name, w wing, start, end, best, hints, pen, miss, solved{}, notes{}, hinted{}}
-     mod/                        announce{m,ts}, cleared{room:ts}, kicked{uid:true} (leader only)
+     teams/{wing-teamslug}       {name, w wing, start, end, best, hints, pen, miss, solved{}, notes{}, hinted{}, art{}}
+     mod/                        announce{m,ts}, cleared{room:ts}, kicked{uid:true}, dq debate question (leader only)
+   A team belongs to one wing: the same team name in two escape rooms is two teams.
+   Debate rooms (room.debate) need no data of their own: a player's side is where they stand. */
+/*
      modauth/{uid}               the leader key; the rules compare it with secret/leaderKey
    Players sign in anonymously (invisible: no account, no password). Each client only listens to its own
    room, the online list, the teams and mod, so traffic grows with room size, not with the whole club.
@@ -61,6 +64,12 @@ for (const [id, r] of Object.entries(ROOMS)) {
     for (let i = idx.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [idx[i], idx[j]] = [idx[j], idx[i]]; }
     p.order = idx;
   });
+  r.objects.forEach(o => {
+    const p = o.p; if (!p || p.type !== 'order') return;
+    const idx = p.items.map((_, i) => i);
+    do { for (let i = idx.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [idx[i], idx[j]] = [idx[j], idx[i]]; } } while (idx.every((v, i) => v === i));
+    p.shuf = idx;
+  });
   r.doors.forEach(d => { if (d.to && d.to !== 'trap' && d.to !== 'win' && !ROOMS[d.to]) console.warn('agora: door', id + '/' + d.id, 'leads to unknown room', d.to); });
 }
 
@@ -68,14 +77,18 @@ for (const [id, r] of Object.entries(ROOMS)) {
 const MEKEY = 'agora-me-v1', SEENKEY = 'agora-seen-v1', SOLOKEY = 'agora-solo-teams-v1';
 const ME = Object.assign({ name: '', k: '0.2.1.0', code: '', tid: '', team: '', rid: START }, load(MEKEY) || {});
 const SEEN = new Set(load(SEENKEY) || []);
+let RESUME = ME.rid; // the room to rejoin after a reload (the first draw, before joining, overwrites ME.rid)
 const saveMe = () => store(MEKEY, ME);
 let TEAMS = {}, ONLINE = {}, MOD = {}, MSGS = [];
 let RID = START;
 const room = () => ROOMS[RID];
 const inWing = () => !!room().wing;
 const team = () => (ME.tid && TEAMS[ME.tid]) || null;
-const blankTeam = () => ({ name: '', w: '', solved: {}, notes: {}, hinted: {}, hints: 0, pen: 0, miss: 0, start: 0, end: 0, best: 0 });
-const normTeam = t => { const o = Object.assign(blankTeam(), t || {}); ['solved', 'notes', 'hinted'].forEach(k => { if (!o[k] || typeof o[k] !== 'object') o[k] = {}; }); return o; };
+const blankTeam = () => ({ name: '', w: '', solved: {}, notes: {}, hinted: {}, art: {}, hints: 0, pen: 0, miss: 0, start: 0, end: 0, best: 0 });
+const normTeam = t => { const o = Object.assign(blankTeam(), t || {}); ['solved', 'notes', 'hinted', 'art'].forEach(k => { if (!o[k] || typeof o[k] !== 'object') o[k] = {}; }); return o; };
+const needsTeam = w => !!(w && WINGS[w] && WINGS[w].team);
+const teamIn = w => { const t = team(); return !!(t && t.w === w); };
+const isInfo = p => p.type === 'info' || p.type === 'gallery' || p.type === 'debate';
 const saveSolo = () => { if (!NET.on) store(SOLOKEY, TEAMS); };
 const others = new Map();
 
@@ -205,7 +218,7 @@ function onMod(m) {
     if (now() - a.ts < 120000) showAnn(a.m.slice(0, 200));
     NET.annSeen = a.ts;
   }
-  renderChat();
+  renderChat(); renderDebate();
   if (!$('dlg').hidden && $('dlg').dataset.kind === 'lead') leaderDialog();
 }
 function hereCount() { $('hHere').textContent = String(others.size + 1); }
@@ -221,7 +234,7 @@ function afterTeam() {
     NET.endSeen[ME.tid] = 1;
     if (inWing() && $('win').hidden) showWin();
   }
-  if (inWing() && !t) { toast('You need a team for this room. Back to the Agora.'); toHub(); }
+  if (inWing() && needsTeam(room().wing) && !teamIn(room().wing)) { toast('You need a team for this room. Back to the Agora.'); toHub(); }
 }
 /* Apply a change to my team locally at once, then send the same change to the database. */
 function tAct(local, remote) {
@@ -238,7 +251,7 @@ function tMax(key, val) {
 }
 async function joinTeam(name, wing) {
   name = name.trim().slice(0, 24);
-  const tid = slug(name) || ('team-' + hash(name));
+  const tid = (wing || 'x') + '-' + (slug(name) || ('team-' + hash(name)));
   const fresh = { name, w: wing || '', start: now(), end: 0, best: 0, hints: 0, pen: 0, miss: 0 };
   if (NET.on) {
     try { await withTimeout(NET.f.runTransaction(r('teams/' + tid), c => c ? undefined : fresh), 8000); } catch (e) { netFail(e); }
@@ -249,11 +262,19 @@ async function joinTeam(name, wing) {
   presence(); afterTeam();
 }
 function teamDialog(wing, then) {
-  const body = openDlg('Pick your team', 'team');
+  if (!wing || !WINGS[wing]) {
+    const body = openDlg('Pick your team', 'team');
+    body.append(el('p', null, 'Which escape room is your team playing? A team belongs to one escape room.'));
+    const rw = el('div', 'row');
+    Object.entries(WINGS).filter(([, w]) => w.team).forEach(([id, w]) => { const b = el('button', 'btn sea', esc(w.name)); b.type = 'button'; b.onclick = () => teamDialog(id, then); rw.append(b); });
+    body.append(rw); return;
+  }
+  const body = openDlg('Pick your team: ' + WINGS[wing].name, 'team');
+  const mine = Object.values(TEAMS).filter(t => t.w === wing);
   body.append(el('p', null, 'An escape room is played in teams. Everyone on a team shares its progress and its clock, so stick together and talk it through.'));
   body.append(el('p', null, 'Teammates must type <b>exactly the same team name</b>. To join a team that already exists, pick it from the list.'));
   const inp = el('input', 'code fld'); inp.maxLength = 24; inp.setAttribute('aria-label', 'Team name'); inp.placeholder = 'The Stoics'; inp.value = ME.team || '';
-  const dl = el('datalist'); dl.id = 'teamOpts'; Object.values(TEAMS).forEach(t => { const o = el('option'); o.value = t.name; dl.append(o); }); inp.setAttribute('list', 'teamOpts');
+  const dl = el('datalist'); dl.id = 'teamOpts'; mine.forEach(t => { const o = el('option'); o.value = t.name; dl.append(o); }); inp.setAttribute('list', 'teamOpts');
   const fb = el('p', 'hint'), row = el('div', 'row'), b = el('button', 'btn sea', 'Join team'); b.type = 'button';
   const go = async () => {
     const v = inp.value.trim(); if (!v) { fb.textContent = 'Type a team name first.'; return; }
@@ -261,8 +282,7 @@ function teamDialog(wing, then) {
   };
   b.onclick = go; inp.onkeydown = e => { if (e.key === 'Enter') go(); };
   row.append(inp, b); body.append(dl, row, fb);
-  const list = Object.values(TEAMS);
-  if (list.length) { const p = el('p', 'hint'); p.textContent = 'Teams so far: ' + list.map(t => t.name).join(', '); body.append(p); }
+  if (mine.length) { const p = el('p', 'hint'); p.textContent = 'Teams so far: ' + mine.map(t => t.name).join(', '); body.append(p); }
   setTimeout(() => inp.focus(), 30);
 }
 
@@ -270,12 +290,24 @@ function teamDialog(wing, then) {
 const iso = (a, b) => [(a - b) * TW / 2, (a + b) * TH / 2];
 const pt = (a, b, z) => { const q = iso(a, b); return [q[0], q[1] - z]; };
 let view = { s: 1, ox: 0, oy: 0, d: 1 };
+const bounds = rm => rm.outdoor ? [-rm.h * TW / 2 - 90, rm.w * TW / 2 + 90, -WH - 190, (rm.w + rm.h) * TH / 2 + 40] : [-rm.h * TW / 2 - 20, rm.w * TW / 2 + 20, -WH - 40, (rm.w + rm.h) * TH / 2 + 24];
+/* Small rooms are scaled to fit the canvas. Rooms marked `cam` (the big outdoor ones) keep a
+   readable scale instead and the camera follows the player, clamped to the room's edges. */
 function fit() {
   const rm = room(), d = devicePixelRatio || 1, w = cv.clientWidth, h = cv.clientHeight;
   cv.width = Math.round(w * d); cv.height = Math.round(h * d);
-  const x0 = -rm.h * TW / 2 - 20, x1 = rm.w * TW / 2 + 20, y0 = -WH - 40, y1 = (rm.w + rm.h) * TH / 2 + 24;
-  const s = Math.min(cv.width / (x1 - x0), cv.height / (y1 - y0)) * 0.96;
-  view = { s, d, ox: (cv.width - (x1 - x0) * s) / 2 - x0 * s, oy: (cv.height - (y1 - y0) * s) / 2 - y0 * s };
+  const [x0, x1, y0, y1] = bounds(rm);
+  const fs = Math.min(cv.width / (x1 - x0), cv.height / (y1 - y0)) * 0.96;
+  view = { s: rm.cam ? Math.max(fs, Math.min(d * .85, cv.width / 760)) : fs, d, ox: 0, oy: 0 };
+  cam(true, 0);
+}
+function cam(snap, dt) {
+  const rm = room(), [x0, x1, y0, y1] = bounds(rm), s = view.s, [px, py] = iso(P.x + .5, P.y + .5);
+  let tx = (cv.width - (x1 - x0) * s) / 2 - x0 * s, ty = (cv.height - (y1 - y0) * s) / 2 - y0 * s;
+  if ((x1 - x0) * s > cv.width) tx = Math.min(-x0 * s, Math.max(cv.width - x1 * s, cv.width / 2 - px * s));
+  if ((y1 - y0) * s > cv.height) ty = Math.min(-y0 * s, Math.max(cv.height - y1 * s, cv.height / 2 - (py - 40) * s));
+  if (snap) { view.ox = tx; view.oy = ty; return; }
+  const k = Math.min(1, dt * 5); view.ox += (tx - view.ox) * k; view.oy += (ty - view.oy) * k;
 }
 const toWorld = e => { const b = cv.getBoundingClientRect(); return [((e.clientX - b.left) * view.d - view.ox) / view.s, ((e.clientY - b.top) * view.d - view.oy) / view.s]; };
 const toTile = (wx, wy) => { const a = (wx / (TW / 2) + wy / (TH / 2)) / 2, b = (wy / (TH / 2) - wx / (TW / 2)) / 2; return [Math.floor(a), Math.floor(b)]; };
@@ -329,6 +361,97 @@ function bubble(x, y, kind, t) {
   else { ctx.fillStyle = INK; ctx.font = '10px "Press Start 2P",monospace'; ctx.textAlign = 'center'; ctx.fillText(kind === 'lock' ? '…' : '?', x + 1, y - 8); }
 }
 
+/* ---------- outdoor scenery ---------- */
+function blobs(list, fill, line) { // a canopy: outline every blob, then fill, so only the outer edge is inked
+  ctx.strokeStyle = INK; ctx.lineWidth = 3; list.forEach(q => { ctx.beginPath(); ctx.ellipse(q[0], q[1], q[2], q[2] * .78, 0, 0, Math.PI * 2); ctx.stroke(); });
+  ctx.fillStyle = fill; list.forEach(q => { ctx.beginPath(); ctx.ellipse(q[0], q[1], q[2], q[2] * .78, 0, 0, Math.PI * 2); ctx.fill(); });
+  if (line) { ctx.fillStyle = line; list.forEach((q, i) => ctx.fillRect(q[0] - 4 + (i % 3) * 3, q[1] - 2, 4, 3)); }
+}
+function olive(cx, cy, s) {
+  ctx.save(); ctx.translate(cx, cy); ctx.scale(s, s);
+  Ef(0, 0, 22, 8, 'rgba(0,0,0,.25)', null);
+  Pf([[-4, 0], [4, 0], [6, -20], [2, -34], [-1, -26], [-6, -30], [-3, -18]], '#6e4a2c');
+  blobs([[0, -52, 22], [-18, -42, 15], [18, -44, 16], [-8, -64, 14], [11, -62, 13]], '#8d9c5e', '#6c7b44');
+  ctx.restore();
+}
+function cypress(cx, cy, s) {
+  ctx.save(); ctx.translate(cx, cy); ctx.scale(s, s);
+  Ef(0, 0, 12, 5, 'rgba(0,0,0,.25)', null); Rf(-2, -10, 4, 10, '#5e3a20', null);
+  ctx.beginPath(); ctx.moveTo(0, -112); ctx.bezierCurveTo(15, -80, 14, -28, 0, -8); ctx.bezierCurveTo(-14, -28, -15, -80, 0, -112); ctx.closePath();
+  ctx.fillStyle = '#3f5e32'; ctx.fill(); ctx.strokeStyle = INK; ctx.lineWidth = 1.5; ctx.stroke();
+  ctx.fillStyle = '#2f4a26'; for (let i = 0; i < 7; i++) ctx.fillRect((i % 2 ? 1 : -5), -94 + i * 12, 4, 3);
+  ctx.restore();
+}
+function outdoor(rm, t, wallQuad) {
+  const s = view.s, H = -66; // the horizon, in world units, a little above the plaza's back corner
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  const hz = Math.max(0, Math.min(cv.height, H * s + view.oy));
+  let g = ctx.createLinearGradient(0, 0, 0, hz || 1); g.addColorStop(0, '#4f9fd0'); g.addColorStop(1, '#cfe7ee');
+  ctx.fillStyle = g; ctx.fillRect(0, 0, cv.width, hz);
+  g = ctx.createLinearGradient(0, hz, 0, cv.height); g.addColorStop(0, '#b4ad72'); g.addColorStop(1, '#8f8c55');
+  ctx.fillStyle = g; ctx.fillRect(0, hz, cv.width, cv.height - hz);
+  ctx.setTransform(s, 0, 0, s, view.ox, view.oy);
+  const L = -2600, R = 2600, sun = pt(rm.w * .72, 0, 0);
+  ctx.fillStyle = 'rgba(255,244,200,.55)'; ctx.beginPath(); ctx.arc(sun[0], H - 150, 34, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#fff6d6'; ctx.beginPath(); ctx.arc(sun[0], H - 150, 22, 0, Math.PI * 2); ctx.fill();
+  const drift = RM ? 0 : t / 60;
+  for (let i = 0; i < 9; i++) { const x = ((i * 337 + drift) % 2400) - 1200 + (rm.w - rm.h) * TW / 4, y = H - 120 - (i * 41) % 70;
+    [[0, 0, 22], [-18, 5, 14], [18, 5, 15], [6, -8, 14]].forEach(c => Ef(x + c[0], y + c[1], c[2], c[2] * .6, 'rgba(255,255,255,.9)', null)); }
+  const range = (base, amp, f1, f2, fill) => { const pts = [[L, H + 4]]; for (let x = L; x <= R; x += 24) pts.push([x, H - base - amp * (Math.sin(x / f1) * .6 + Math.sin(x / f2 + 1.7) * .4 + 1)]); pts.push([R, H + 4]); Pf(pts, fill, null); };
+  range(24, 30, 190, 71, '#a9bccb');
+  // the Acropolis, on its rock, behind the left-hand side of the square
+  const ax = rm.acro !== undefined ? rm.acro : -rm.h * TW * .26;
+  Pf([[ax - 150, H + 4], [ax - 92, H - 54], [ax - 60, H - 64], [ax + 66, H - 64], [ax + 98, H - 50], [ax + 160, H + 4]], '#b9a582', null);
+  Rf(ax - 50, H - 72, 100, 8, '#efe6d2', 'rgba(29,20,16,.6)');
+  for (let i = 0; i < 8; i++) Rf(ax - 44 + i * 12, H - 96, 5, 24, '#f4ecd8', 'rgba(29,20,16,.45)');
+  Rf(ax - 50, H - 104, 100, 8, '#efe6d2', 'rgba(29,20,16,.6)');
+  Pf([[ax - 52, H - 104], [ax + 52, H - 104], [ax, H - 120]], '#efe6d2', 'rgba(29,20,16,.6)');
+  range(6, 14, 120, 47, '#98a670');
+  // trees just outside the back edges, leaving room for the buildings
+  const nearDoor = (wall, u) => rm.doors.some(d => d.wall === wall && u > d.at - 1.6 && u < d.at + 2.6);
+  for (let u = .8; u < rm.h; u += 1.7) if (!nearDoor('L', u)) { const q = iso(-.7, u); (Math.round(u * 10) % 3 ? cypress : olive)(q[0], q[1], .9); }
+  for (let u = .8; u < rm.w; u += 1.7) if (!nearDoor('R', u)) { const q = iso(u, -.7); (Math.round(u * 10) % 3 ? cypress : olive)(q[0], q[1], .9); }
+  // a building front behind each door
+  rm.doors.forEach(d => {
+    const seg = (u, z) => d.wall === 'L' ? pt(0, d.at + u, z) : pt(d.at + u, 0, z), q = (a, b, z0, z1, f) => Pf([seg(a, z0), seg(b, z0), seg(b, z1), seg(a, z1)], f);
+    q(-1, 2, 0, WH, d.col || rm.wl);
+    q(-1, 2, 0, 9, rm.base);
+    q(-1.12, 2.12, WH - 14, WH, rm.trim);
+    Pf([seg(-1.2, WH), seg(2.2, WH), seg(.5, WH + 36)], rm.trim);
+    Pf([seg(-.7, WH + 4), seg(1.7, WH + 4), seg(.5, WH + 26)], d.col || rm.wl);
+    [-.8, -.35, 1.2, 1.65].forEach(u => q(u, u + .16, 9, WH - 14, '#f4ecd8'));
+  });
+  // the plaza is a raised stone slab
+  Pf([pt(0, rm.h, 0), pt(rm.w, rm.h, 0), pt(rm.w, rm.h, -12), pt(0, rm.h, -12)], rm.base);
+  Pf([pt(rm.w, 0, 0), pt(rm.w, rm.h, 0), pt(rm.w, rm.h, -12), pt(rm.w, 0, -12)], rm.base2 || rm.base);
+}
+function wallShadows(rm, t) { // Plato's cave: puppet shadows drift along the back wall in the firelight
+  const shapes = [
+    c => { Ef(0, -10, 16, 7, c, null); Rf(10, -26, 5, 14, c, null); Ef(16, -28, 7, 4, c, null); [-12, -6, 6, 11].forEach(x => Rf(x, -4, 3, 12, c, null)); Rf(-20, -12, 6, 3, c, null); },
+    c => { Ef(0, -12, 8, 5, c, null); Pf([[-4, -14], [-22, -22], [-6, -9]], c, null); Pf([[4, -14], [22, -24], [6, -9]], c, null); Ef(8, -14, 3, 3, c, null); },
+    c => { ctx.fillStyle = c; ctx.beginPath(); ctx.moveTo(-4, -34); ctx.bezierCurveTo(-5, -26, -14, -24, -12, -12); ctx.bezierCurveTo(-10, -3, -4, 0, -3, 2); ctx.lineTo(3, 2); ctx.bezierCurveTo(4, 0, 10, -3, 12, -12); ctx.bezierCurveTo(14, -24, 5, -26, 4, -34); ctx.closePath(); ctx.fill(); },
+    c => { Ef(0, -36, 6, 6, c, null); Pf([[-8, -30], [8, -30], [11, 0], [-11, 0]], c, null); Rf(8, -28, 14, 3, c, null); },
+  ];
+  for (let i = 0; i < 4; i++) {
+    const u = (((t / 14000) + i * .27) % 1) * rm.w, fl = RM ? .5 : .45 + Math.sin(t / 130 + i) * .05;
+    const q = pt(u, 0, 34 + (i % 2) * 18);
+    ctx.save(); ctx.translate(q[0], q[1]); ctx.transform(1, .5, 0, 1, 0, 0); ctx.scale(1.4, 1.4); shapes[i](`rgba(10,6,4,${fl})`); ctx.restore();
+  }
+}
+const ZC = ['#2bb3a3', '#e7b041', '#c8322b', '#6a5acd'];
+function drawZones(rm) {
+  const Q = rm.debate[dq()], { n } = tally();
+  ctx.textAlign = 'center';
+  rm.zones.forEach((z, k) => {
+    if (k >= Q.opts.length) return;
+    for (let x = z[0]; x < z[2]; x++) for (let y = z[1]; y < z[3]; y++) Pf([pt(x, y, 0), pt(x + 1, y, 0), pt(x + 1, y + 1, 0), pt(x, y + 1, 0)], ZC[k] + '55', null);
+    Pf([pt(z[0], z[1], 0), pt(z[2], z[1], 0), pt(z[2], z[3], 0), pt(z[0], z[3], 0)], null, ZC[k], 3);
+    const c = pt((z[0] + z[2]) / 2, (z[1] + z[3]) / 2, 0), lab = String.fromCharCode(65 + k) + '  ' + n[k];
+    ctx.font = '11px "Press Start 2P",monospace'; const w = ctx.measureText(lab).width + 14;
+    Rf(c[0] - w / 2, c[1] - 11, w, 17, ZC[k]); ctx.fillStyle = INK; ctx.fillText(lab, c[0], c[1] + 2);
+  });
+}
+
 /* ---------- scene ---------- */
 let hover = null, hb = [];
 function drawRoom(t) {
@@ -336,7 +459,9 @@ function drawRoom(t) {
   ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, cv.width, cv.height);
   ctx.setTransform(view.s, 0, 0, view.s, view.ox, view.oy);
   const wallQuad = (a, b, c, z0, z1, f, s = INK) => { const A = c === 'L' ? pt(0, a, 0) : pt(a, 0, 0), B = c === 'L' ? pt(0, b, 0) : pt(b, 0, 0); Pf([[A[0], A[1] - z0], [B[0], B[1] - z0], [B[0], B[1] - z1], [A[0], A[1] - z1]], f, s); };
+  if (rm.outdoor) outdoor(rm, t, wallQuad); else {
   wallQuad(0, rm.h, 'L', 0, WH, rm.wl); wallQuad(0, rm.w, 'R', 0, WH, rm.wr);
+  if (rm.shadows) wallShadows(rm, t);
   if (rm.clouds) {
     const drift = RM ? 0 : (t / 9000) % 1;
     for (let i = 0; i < 7; i++) {
@@ -359,7 +484,9 @@ function drawRoom(t) {
     Ef(seg(.35, 76)[0], seg(.35, 76)[1], 2, 2, '#f4ecd0', null);
     if (w.broken) { const c = seg(.45, 60); Pf([[c[0] - 7, c[1] - 9], [c[0] + 5, c[1] - 12], [c[0] + 9, c[1] + 2], [c[0] - 2, c[1] + 9], [c[0] - 9, c[1] + 3]], '#0d1320'); Ln([c[0], c[1]], seg(.75, 82), '#cfe3f0', 1); Ln([c[0], c[1]], seg(.25, 50), '#cfe3f0', 1); }
   });
+  }
   for (let x = 0; x < rm.w; x++) for (let y = 0; y < rm.h; y++) Pf([pt(x, y, 0), pt(x + 1, y, 0), pt(x + 1, y + 1, 0), pt(x, y + 1, 0)], rm.floor[(x + y) % 2], 'rgba(0,0,0,.18)', 1);
+  if (rm.zones) drawZones(rm);
   rm.doors.forEach(d => {
     const seg = (u, z) => d.wall === 'L' ? pt(0, d.at + u, z) : pt(d.at + u, 0, z);
     const open = doorOpen(d);
@@ -408,8 +535,27 @@ function drawRoom(t) {
       case 'plinth': prism(o.x + .22, o.y + .22, o.x + .78, o.y + .78, 0, 30, '#f1ece0', '#d9d2c3', '#bdb6a6');
         { const c = pt(o.x + .5, o.y + .5, 30);
           if (o.item === 'ball') { Ef(c[0], c[1] - 9, 9, 9, '#f4f1ea'); Pf([[c[0] - 3, c[1] - 12], [c[0] + 3, c[1] - 12], [c[0] + 4, c[1] - 7], [c[0], c[1] - 4], [c[0] - 4, c[1] - 7]], INK, null); ctx.fillStyle = '#cfe3f0'; [[-16, 4], [14, 2], [-8, 8], [10, 8]].forEach(q => ctx.fillRect(cx + q[0], cy + q[1], 4, 2)); }
+          else if (o.item === 'glasses') { Pf([[c[0] - 14, c[1] - 2], [c[0], c[1] - 9], [c[0] + 14, c[1] - 2], [c[0], c[1] + 5]], '#2d5fa8'); Ef(c[0] - 6, c[1] - 6, 5, 4, '#8fb0ff'); Ef(c[0] + 6, c[1] - 6, 5, 4, '#8fb0ff'); Ln([c[0] - 1, c[1] - 7], [c[0] + 1, c[1] - 7], INK, 2); }
+          else if (o.item === 'owl') { Ef(c[0], c[1] - 12, 9, 12, '#8a6a48'); Ef(c[0], c[1] - 8, 5, 7, '#d9c7a3', null); Ef(c[0] - 4, c[1] - 18, 3.5, 3.5, '#f3e2bf'); Ef(c[0] + 4, c[1] - 18, 3.5, 3.5, '#f3e2bf'); Rf(c[0] - 5, c[1] - 19, 2, 2, INK, null); Rf(c[0] + 3, c[1] - 19, 2, 2, INK, null); Pf([[c[0] - 1, c[1] - 15], [c[0] + 1, c[1] - 15], [c[0], c[1] - 12]], '#e7b041', null); Pf([[c[0] - 8, c[1] - 22], [c[0] - 5, c[1] - 27], [c[0] - 3, c[1] - 22]], '#8a6a48'); Pf([[c[0] + 8, c[1] - 22], [c[0] + 5, c[1] - 27], [c[0] + 3, c[1] - 22]], '#8a6a48'); }
           else { Pf([[c[0] - 14, c[1] - 2], [c[0], c[1] - 9], [c[0] + 14, c[1] - 2], [c[0], c[1] + 5]], '#8f2d2a'); Ln([c[0] - 8, c[1] - 1], [c[0] + 8, c[1] - 5], '#e6e6e6', 3); Ln([c[0] + 2, c[1] - 3], [c[0] + 8, c[1] + 1], INK, 3); } }
         top = cy - 66; break;
+      case 'olive': olive(cx, cy, o.s || 1); top = cy - 84; break;
+      case 'cypress': cypress(cx, cy, o.s || 1); top = cy - 120; break;
+      case 'stall': { const c1 = o.c || '#2bb3a3';
+        prism(o.x + .1, o.y + .2, o.x + .9, o.y + .8, 0, 24, '#b5835a', '#9c6a3e', '#7a4e2e');
+        const g = pt(o.x + .5, o.y + .5, 24), goods = o.goods || ['#6f8f3a', '#e7b041', '#b3312a'];
+        [[-14, 0], [-4, -3], [6, 0], [14, -2], [0, 3]].forEach((q, i) => Ef(g[0] + q[0], g[1] + q[1] - 3, 5, 4, goods[i % goods.length]));
+        [[o.x + .12, o.y + .22], [o.x + .88, o.y + .22], [o.x + .12, o.y + .78], [o.x + .88, o.y + .78]].forEach(q => Ln(pt(q[0], q[1], 0), pt(q[0], q[1], 66), '#5e3a20', 2.5));
+        for (let i = 0; i < 6; i++) { const a = o.x + .04 + i * .153, b = a + .153;
+          Pf([pt(a, o.y + .16, 72), pt(b, o.y + .16, 72), pt(b, o.y + .86, 58), pt(a, o.y + .86, 58)], i % 2 ? '#f3e2bf' : c1, INK, 1); }
+        top = cy - 96; break; }
+      case 'fire': { const c = pt(o.x + .5, o.y + .5, 0), fl = RM ? 0 : Math.sin(t / 90) * 2 + Math.sin(t / 37) * 1.5;
+        const g = ctx.createRadialGradient(c[0], c[1] - 10, 4, c[0], c[1] - 10, 90); g.addColorStop(0, 'rgba(255,190,90,.45)'); g.addColorStop(1, 'rgba(255,140,40,0)');
+        ctx.fillStyle = g; ctx.fillRect(c[0] - 90, c[1] - 100, 180, 160);
+        Ln([c[0] - 14, c[1] + 3], [c[0] + 12, c[1] - 4], '#5e3a20', 5); Ln([c[0] - 12, c[1] - 4], [c[0] + 14, c[1] + 3], '#4a2c18', 5);
+        Pf([[c[0] - 12, c[1] - 2], [c[0] - 3 + fl, c[1] - 34 - fl * 2], [c[0] + 2, c[1] - 12], [c[0] + 7 - fl, c[1] - 28 + fl], [c[0] + 12, c[1] - 2]], '#e7682a', null);
+        Pf([[c[0] - 7, c[1] - 2], [c[0] - 1 - fl, c[1] - 22 + fl], [c[0] + 3, c[1] - 9], [c[0] + 6, c[1] - 18 - fl], [c[0] + 8, c[1] - 2]], '#f6c445', null);
+        top = cy - 58; break; }
       case 'easel': Ln([cx - 12, cy - 2], [cx - 6, cy - 58], '#5e3a20', 3); Ln([cx + 12, cy - 2], [cx + 6, cy - 58], '#5e3a20', 3); Ln([cx, cy + 2], [cx, cy - 40], '#5e3a20', 3);
         Pf([[cx - 20, cy - 72], [cx + 20, cy - 72], [cx + 18, cy - 40], [cx - 18, cy - 40]], o.sign ? '#f1ece0' : '#7a3b2a');
         if (o.sign) { ctx.fillStyle = INK; ctx.font = '5px "Press Start 2P",monospace'; ctx.textAlign = 'center'; ctx.fillText('THIS', cx, cy - 62); ctx.fillText('SENTENCE', cx, cy - 54); ctx.fillText('IS FALSE', cx, cy - 46); }
@@ -461,6 +607,9 @@ function drawRoom(t) {
     Pf([[x - w / 2, top], [x + w / 2, top], [x + w / 2, top + h], [x + 5, top + h], [x, top + h + 6], [x - 5, top + h], [x - w / 2, top + h]], '#fffaf0');
     ctx.fillStyle = INK; ls.forEach((l, i) => ctx.fillText(l, x, top + 15 + i * 14));
   });
+  if (rm.tint) { // Kant's room: everything through blue spectacles, and no way to take them off
+    ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalCompositeOperation = 'multiply'; ctx.fillStyle = rm.tint; ctx.fillRect(0, 0, cv.width, cv.height); ctx.globalCompositeOperation = 'source-over';
+  }
 }
 const clearedAt = () => Number(MOD.cleared && MOD.cleared[RID]) || 0;
 
@@ -521,7 +670,7 @@ let cardT = 0;
 function goRoom(id, at, card = true) {
   if (!ROOMS[id]) id = START;
   const target = ROOMS[id];
-  if (target.wing && WINGS[target.wing] && WINGS[target.wing].team && !team()) id = START;
+  if (needsTeam(target.wing) && !teamIn(target.wing)) id = START;
   RID = id;
   const rm = room();
   let [sx, sy] = at && free(at[0], at[1]) ? at : rm.spawn;
@@ -532,7 +681,7 @@ function goRoom(id, at, card = true) {
   const w = rm.wing && WINGS[rm.wing];
   $('hRoom').textContent = w ? (rm.order + 1) + '/' + w.rooms : rm.name.replace(/^The /, '');
   $('wingBox').hidden = !rm.wing;
-  renderList(); watchRoom();
+  renderList(); watchRoom(); dbSig = ''; renderDebate();
   if (card) {
     $('cardN').textContent = w ? w.name + ': room ' + (rm.order + 1) + ' of ' + w.rooms : 'Athens';
     $('cardT').textContent = rm.name; $('card').classList.add('show');
@@ -546,7 +695,7 @@ function toHub() {
 }
 function enter(d) {
   const target = d.to && ROOMS[d.to];
-  if (target && target.wing && WINGS[target.wing] && WINGS[target.wing].team && !team()) { teamDialog(target.wing, () => enter(d)); return; }
+  if (target && needsTeam(target.wing) && !teamIn(target.wing)) { teamDialog(target.wing, () => enter(d)); return; }
   if (d.to === 'trap') {
     penalty(60, 'Wrong door! You followed the guard\'s words instead of reasoning about them. +60 seconds for your team. Back to the middle of the room.', 4200);
     goRoom(RID, null, false); return;
@@ -569,19 +718,20 @@ function renderList() {
   const rm = room(), ul = $('objList'); ul.innerHTML = '';
   const row = (label, tag, cls, fn) => { const li = el('li'), b = el('button'); b.type = 'button'; const s = el('span'); s.textContent = label; const t = el('span', 'tag ' + cls); t.textContent = tag; b.append(s, t); b.onclick = fn; li.append(b); ul.append(li); };
   rm.objects.filter(interactive).forEach(o => row(o.title,
-    !needsMet(o) ? 'later' : solved(o.id) ? (o.p.type === 'info' ? 'read' : 'done') : o.bonus ? 'bonus' : o.p.type === 'info' ? 'talk' : 'to do',
+    !needsMet(o) ? 'later' : solved(o.id) ? (isInfo(o.p) ? 'read' : 'done') : o.bonus ? 'bonus' : isInfo(o.p) ? (o.type === 'npc' ? 'talk' : 'look') : 'to do',
     !needsMet(o) ? 'lock' : solved(o.id) ? 'done' : o.bonus ? 'bonus' : 'todo', () => useObj(o)));
   rm.doors.forEach(d => row(d.title, doorOpen(d) ? 'open' : needsMet(d) && d.to ? 'lock' : 'locked', doorOpen(d) ? 'open' : needsMet(d) && d.to ? 'todo' : 'lock', () => useDoor(d)));
 }
 function renderTeams() {
   const ol = $('teamList'); ol.innerHTML = '';
-  const list = Object.entries(TEAMS).map(([id, t]) => Object.assign({ id }, t));
+  const w = room().wing, multi = Object.keys(WINGS).length > 1;
+  const list = Object.entries(TEAMS).map(([id, t]) => Object.assign({ id }, t)).filter(t => !w || t.w === w);
   if (!list.length) { const li = el('li', 'empty'); li.textContent = 'No teams yet. You pick one at an escape-room door.'; ol.append(li); return; }
   list.sort((a, b) => (b.end ? 1 : 0) - (a.end ? 1 : 0) || (a.end && b.end ? teamTime(a) - teamTime(b) : 0) || (b.best || 0) - (a.best || 0) || Object.keys(b.solved).length - Object.keys(a.solved).length);
   list.slice(0, 12).forEach((t, i) => {
     const li = el('li'); if (t.id === ME.tid) li.className = 'me';
     const a = el('span'), b = el('span'), n = (WINGS[t.w] && WINGS[t.w].rooms) || '?';
-    a.textContent = (i + 1) + '. ' + String(t.name || t.id).slice(0, 24);
+    a.textContent = (i + 1) + '. ' + String(t.name || t.id).slice(0, 24) + (multi && !w && WINGS[t.w] ? ' (' + WINGS[t.w].name.replace(/^The /, '') + ')' : '');
     b.textContent = (t.end ? 'escaped ' : 'room ' + ((t.best || 0) + 1) + '/' + n + ' ') + fmt(teamTime(t));
     li.append(a, b); ol.append(li);
   });
@@ -630,7 +780,10 @@ function openObj(o) {
   const p = o.p;
   if (!p) { body.append(el('p', null, o.to === null ? esc(o.locked || 'Locked.') : 'It\'s open. Walk through.')); return; }
   body.append(el('div', null, p.texts ? p.texts[Math.floor(Math.random() * p.texts.length)] : p.text));
+  if (p.type === 'gallery') { galleryInto(body); markSolved(o); return; }
+  if (p.type === 'debate') { debateInto(body); markSolved(o); return; }
   if (p.type === 'info') { markSolved(o); if (p.note && inWing()) body.append(el('p', 'hint', 'Added to your team\'s Notebook.')); return; }
+  if (p.type === 'draw') { drawInto(o, body); return; }
   const fb = el('div', 'fb'); fb.hidden = true;
   const win = () => {
     markSolved(o); fb.hidden = false; fb.className = 'fb good'; fb.innerHTML = '<b>Correct.</b> ' + p.why + (p.reward ? '<br><br>' + p.reward : '');
@@ -649,7 +802,7 @@ function openObj(o) {
   } else if (p.type === 'sort') {
     const picks = p.items.map(it => solved(o.id) ? it[1] : -1), wrap = el('div');
     p.items.forEach((it, i) => {
-      const rw = el('div', 'sortrow'); rw.append(el('span', null, esc(it[0]))); const seg = el('div', 'seg');
+      const rw = el('div', 'sortrow' + (p.cats.length > 2 ? ' wide' : '')); rw.append(el('span', null, esc(it[0]))); const seg = el('div', 'seg');
       p.cats.forEach((c, ci) => { const b = el('button'); b.type = 'button'; b.textContent = c; if (picks[i] === ci) b.classList.add('on'); b.disabled = solved(o.id);
         b.onclick = () => { picks[i] = ci; seg.querySelectorAll('button').forEach((x, xi) => x.classList.toggle('on', xi === ci)); }; seg.append(b); });
       rw.append(seg); wrap.append(rw);
@@ -662,6 +815,34 @@ function openObj(o) {
         const wrong = p.items.filter((it, i) => picks[i] !== it[1]).length;
         if (!wrong) { wrap.querySelectorAll('button').forEach(x => x.disabled = true); chk.remove(); win(); }
         else { fb.hidden = false; fb.className = 'fb bad'; fb.textContent = wrong + (wrong === 1 ? ' item is' : ' items are') + ' on the wrong side. Talk it through and try again. (+15 seconds)'; penalty(15, '+15 seconds.'); }
+      };
+      rw.append(chk); body.append(rw);
+    }
+  } else if (p.type === 'order') {
+    const done = solved(o.id), cur = done ? p.items.map((_, i) => i) : p.shuf.slice(), wrap = el('ol', 'ord');
+    const paint = () => {
+      wrap.innerHTML = '';
+      cur.forEach((it, k) => {
+        const li = el('li'); li.append(el('span', null, esc(p.items[it])));
+        if (!done) {
+          const bx = el('div', 'mv');
+          [['▲', -1, 'Move up'], ['▼', 1, 'Move down']].forEach(([s, dk, lab]) => {
+            const b = el('button', null, s); b.type = 'button'; b.setAttribute('aria-label', lab); b.disabled = k + dk < 0 || k + dk >= cur.length;
+            b.onclick = () => { [cur[k], cur[k + dk]] = [cur[k + dk], cur[k]]; paint(); };
+            bx.append(b);
+          });
+          li.append(bx);
+        }
+        wrap.append(li);
+      });
+    };
+    paint(); body.append(wrap);
+    if (!done) {
+      const rw = el('div', 'row'), chk = el('button', 'btn sea', 'Check the order'); chk.type = 'button';
+      chk.onclick = () => {
+        const wrong = cur.filter((v, k) => v !== k).length;
+        if (!wrong) { chk.remove(); wrap.querySelectorAll('button').forEach(x => x.remove()); win(); }
+        else { fb.hidden = false; fb.className = 'fb bad'; fb.textContent = wrong + ' of ' + cur.length + ' steps are in the wrong place. Talk it through and try again. (+15 seconds)'; penalty(15, '+15 seconds.'); }
       };
       rw.append(chk); body.append(rw);
     }
@@ -691,6 +872,114 @@ function openObj(o) {
     }
   }
 }
+/* ---------- drawings: strokes on a 320x200 sheet, stored as "x,y x,y|x,y ..." in teams/{id}/art/{puzzle} ---------- */
+const ART_W = 320, ART_H = 200;
+const encodeArt = strokes => strokes.map(s => s.map(q => Math.round(q[0]) + ',' + Math.round(q[1])).join(' ')).join('|');
+const decodeArt = s => String(s || '').split('|').filter(Boolean).map(st => st.split(' ').map(q => q.split(',').map(Number)).filter(q => q.length === 2 && q.every(Number.isFinite)));
+function paintArt(c, a) {
+  const g = c.getContext('2d'); c.width = ART_W * 2; c.height = ART_H * 2; g.setTransform(2, 0, 0, 2, 0, 0);
+  g.fillStyle = '#fffaf0'; g.fillRect(0, 0, ART_W, ART_H);
+  g.strokeStyle = '#c9b088'; g.lineWidth = 1; g.setLineDash([4, 4]); g.beginPath(); g.moveTo(ART_W / 2, 20); g.lineTo(ART_W / 2, ART_H - 6); g.stroke(); g.setLineDash([]);
+  g.fillStyle = '#a84d22'; g.font = '8px "Press Start 2P",monospace'; g.textAlign = 'center';
+  g.fillText(String(a.l || '').toUpperCase().slice(0, 18), ART_W / 4, 13); g.fillText(String(a.pr || '').toUpperCase().slice(0, 18), ART_W * 3 / 4, 13);
+  g.strokeStyle = INK; g.lineWidth = 2.2; g.lineCap = 'round'; g.lineJoin = 'round';
+  decodeArt(a.s).forEach(s => { if (!s.length) return; g.beginPath(); g.moveTo(s[0][0], s[0][1]); s.forEach(q => g.lineTo(q[0], q[1])); if (s.length === 1) g.lineTo(s[0][0] + .5, s[0][1]); g.stroke(); });
+}
+function drawInto(o, body) {
+  const p = o.p, t = team(), saved = t && t.art[o.id];
+  if (saved) {
+    const c = el('canvas', 'pad'); paintArt(c, saved); body.append(c);
+    body.append(el('p', null, '<b>' + esc(saved.by || 'Your team') + ' wrote:</b> ' + esc(saved.d || '')));
+    body.append(el('p', 'hint', 'Your drawing now hangs in the Gallery in the Painted Stoa, where every team can see it.'));
+    return;
+  }
+  if (!t) { body.append(el('p', 'hint', 'You need a team to draw here.')); return; }
+  let pr = p.pairs[0];
+  const c = el('canvas', 'pad live'); c.setAttribute('aria-label', 'Drawing board: draw with your mouse or finger');
+  const strokes = []; let cur = null;
+  const redraw = () => paintArt(c, { l: p.left, pr, s: encodeArt(strokes) });
+  const seg = el('div', 'seg');
+  p.pairs.forEach((x, i) => { const b = el('button', i ? null : 'on'); b.type = 'button'; b.textContent = x; b.onclick = () => { pr = x; seg.querySelectorAll('button').forEach(y => y.classList.toggle('on', y === b)); redraw(); }; seg.append(b); });
+  const at = e => { const b = c.getBoundingClientRect(); return [Math.max(0, Math.min(ART_W, (e.clientX - b.left) / b.width * ART_W)), Math.max(0, Math.min(ART_H, (e.clientY - b.top) / b.height * ART_H))]; };
+  c.onpointerdown = e => { e.preventDefault(); c.setPointerCapture(e.pointerId); cur = [at(e)]; strokes.push(cur); redraw(); };
+  c.onpointermove = e => { if (!cur) return; const q = at(e), l = cur[cur.length - 1]; if (Math.hypot(q[0] - l[0], q[1] - l[1]) >= 2.5) { cur.push(q); redraw(); } };
+  c.onpointerup = c.onpointercancel = () => { cur = null; };
+  const tools = el('div', 'row'), und = el('button', 'btn alt sm', 'Undo'), clr = el('button', 'btn alt sm', 'Clear');
+  und.type = clr.type = 'button'; und.onclick = () => { strokes.pop(); redraw(); }; clr.onclick = () => { strokes.length = 0; redraw(); };
+  tools.append(und, clr);
+  const lab = el('label', 'f', 'In one sentence: how is the way they exist different?'), ta = el('textarea', 'fld');
+  ta.maxLength = 200; ta.rows = 2; ta.placeholder = 'A table exists in one place and you can sit on it, but a friendship...'; lab.append(ta);
+  const rw = el('div', 'row'), sub = el('button', 'btn sea', 'Pin it up'), fb = el('div', 'fb'); sub.type = 'button'; fb.hidden = true;
+  sub.onclick = () => {
+    const d = ta.value.trim(), s = encodeArt(strokes), bad = m => { fb.hidden = false; fb.className = 'fb bad'; fb.textContent = m; };
+    if (!strokes.length) return bad('Draw something first. Stick figures and arrows count.');
+    if (d.length < 15) return bad('Write one sentence about the difference first.');
+    if (s.length > 16000) return bad('That drawing is too detailed to send. Undo a few lines.');
+    const art = { s, d: d.slice(0, 200), pr, l: p.left, by: ME.name };
+    tAct(t => { t.solved[o.id] = true; t.art[o.id] = art; if (p.note) t.notes[o.id] = p.note; },
+      () => Object.assign({ ['solved/' + o.id]: true, ['art/' + o.id]: art }, p.note ? { ['notes/' + o.id]: p.note } : {}));
+    openObj(o);
+  };
+  rw.append(sub);
+  body.append(el('p', 'q', 'On the right, draw how this exists:'), seg, c, tools, lab, rw, fb);
+  redraw();
+}
+function galleryInto(body) {
+  const items = [];
+  Object.values(TEAMS).forEach(t => Object.values(t.art || {}).forEach(a => { if (a && typeof a.s === 'string') items.push({ n: t.name, a }); }));
+  if (!items.length) { body.append(el('p', 'hint', 'The walls are bare so far. Teams pin up drawings from the Workshop of Being, the last room of the Academy.')); return; }
+  const g = el('div', 'gal');
+  items.forEach(({ n, a }) => { const f = el('figure'), c = el('canvas', 'pad'); paintArt(c, a); f.append(c, el('figcaption', null, '<b>' + esc(n) + '</b> (a table vs ' + esc(a.pr || '?') + '): ' + esc(a.d || ''))); g.append(f); });
+  body.append(g, el('p', 'hint', 'Pick a drawing that isn\'t your team\'s. What do you think they mean? Do you agree with them?'));
+}
+
+/* ---------- debate rooms: take a side by standing in its coloured area ---------- */
+let DQ = 0, dbSig = '', dbLast = '';
+const dq = () => { const rm = room(), n = rm.debate ? rm.debate.length : 1, v = Number.isInteger(MOD.dq) ? MOD.dq : DQ; return ((v % n) + n) % n; };
+const zoneOf = (x, y) => (room().zones || []).findIndex(z => x >= z[0] && x < z[2] && y >= z[1] && y < z[3]);
+function tally() {
+  const rm = room(), n = (rm.zones || []).map(() => 0), opts = rm.debate ? rm.debate[dq()].opts.length : 0;
+  const mine = zoneOf(P.tx, P.ty), add = k => { if (k >= 0 && k < opts) n[k]++; };
+  add(mine); others.forEach(a => add(zoneOf(a.gx, a.gy)));
+  return { n, mine: mine < opts ? mine : -1 };
+}
+function setDQ(v) {
+  const n = room().debate.length; v = ((v % n) + n) % n;
+  if (NET.on && NET.leader) NET.f.set(r('mod/dq'), v).catch(() => toast('The database refused that. Unlock again with the leader key.'));
+  else DQ = v;
+  renderDebate();
+}
+function renderDebate() {
+  const rm = room(), box = $('debateBox');
+  if (!rm.debate) { box.hidden = true; dbLast = ''; return; }
+  const i = dq(), Q = rm.debate[i], { n, mine } = tally(), canMove = NET.leader || !Number.isInteger(MOD.dq);
+  const sig = [RID, i, n.join(), mine, canMove].join('|');
+  if (sig === dbSig) return; dbSig = sig;
+  if (dbLast && dbLast !== RID + i) toast('New question: ' + Q.q, 4200);
+  dbLast = RID + i;
+  box.hidden = false; box.innerHTML = '';
+  const h = el('p', 'dq'); h.append(el('small', null, 'Debate: question ' + (i + 1) + ' of ' + rm.debate.length)); h.append(document.createTextNode(Q.q)); box.append(h);
+  const ul = el('ul', 'dz');
+  Q.opts.forEach((o, k) => { const li = el('li', k === mine ? 'me' : null); const sw = el('b', null, String.fromCharCode(65 + k)); sw.style.background = ZC[k]; const s = el('span'); s.textContent = o; const c = el('i', null, String(n[k])); li.append(sw, s, c); ul.append(li); });
+  box.append(ul);
+  if (mine >= 0 && Q.push && Q.push[mine]) box.append(el('div', 'push', '<b>You\'re standing in ' + String.fromCharCode(65 + mine) + '. Now defend it:</b> ' + Q.push[mine]));
+  else box.append(el('p', 'hint', 'Walk into a coloured area to take a side. Everyone here can see where you stand. Change your mind? Walk somewhere else.'));
+  if (canMove) {
+    const rw = el('div', 'row'), a = el('button', 'btn alt sm', 'Previous'), b = el('button', 'btn sea sm', 'Next question');
+    a.type = b.type = 'button'; a.onclick = () => setDQ(i - 1); b.onclick = () => setDQ(i + 1); rw.append(a, b); box.append(rw);
+    if (!NET.leader) box.append(el('p', 'hint', NET.on ? 'Until the club leader takes charge, this changes the question for you only.' : 'You\'re playing solo, so this changes the question for you only.'));
+  } else box.append(el('p', 'hint', 'The club leader moves the debate on to the next question.'));
+}
+function debateInto(body) {
+  const rm = room(); if (!rm.debate) return;
+  const Q = rm.debate[dq()];
+  body.append(el('div', 'quote', '<p class="big" style="font-size:18px;margin:0">' + esc(Q.q) + '</p>'));
+  const ul = el('ul', 'how');
+  Q.opts.forEach((o, k) => { const li = el('li'); const b = el('b'); b.style.color = ZC[k]; b.textContent = String.fromCharCode(65 + k) + ': '; li.append(b, document.createTextNode(o)); ul.append(li); });
+  body.append(ul);
+  if (Q.more) body.append(el('p', null, Q.more));
+}
+
 function showNotes() {
   const ul = $('notes'); ul.innerHTML = ''; const t = team(), notes = t ? Object.values(t.notes) : [];
   if (!notes.length) ul.append(el('li', null, t ? 'Nothing yet. Clues your team finds in an escape room appear here.' : 'Pick a team at an escape-room door. Clues your team finds appear here.'));
@@ -702,12 +991,14 @@ function toast(m, ms = 2600) { const t = $('toast'); t.textContent = m; t.classL
 let annT = 0;
 function showAnn(m) { $('annT').textContent = m; $('ann').hidden = false; clearTimeout(annT); annT = setTimeout(() => { $('ann').hidden = true; }, 12000); }
 function showWin() {
-  const t = team() || blankTeam();
+  const t = team() || blankTeam(), W = WINGS[t.w] || WINGS[room().wing] || {};
   $('dlg').hidden = true; $('nb').hidden = true; $('win').hidden = false;
-  $('wTeam').textContent = (t.name || 'Your team') + ' reasoned their way out.';
+  $('wTeam').textContent = (t.name || 'Your team') + ' ' + (W.escaped || 'reasoned their way out.');
   $('wTime').textContent = fmt(teamTime(t)); const st = $('wStats'); st.innerHTML = '';
-  [['Wrong answers', t.miss || 0], ['Hints used', t.hints || 0], ['Penalty time', fmt(t.pen || 0)], ['Bonus paradox', t.solved.liar ? 'solved' : 'missed']]
-    .forEach(([a, b]) => { const d = el('div'); d.append(el('span', null, esc(a)), el('b', null, esc(b))); st.append(d); });
+  const rows = [['Wrong answers', t.miss || 0], ['Hints used', t.hints || 0], ['Penalty time', fmt(t.pen || 0)]];
+  if (W.bonus) rows.push([W.bonusName || 'Bonus', t.solved[W.bonus] ? 'solved' : 'missed']);
+  rows.forEach(([a, b]) => { const d = el('div'); d.append(el('span', null, esc(a)), el('b', null, esc(b))); st.append(d); });
+  $('wQuote').innerHTML = W.win || '';
 }
 
 /* ---------- club leader tools ---------- */
@@ -794,7 +1085,7 @@ async function join() {
   const name = $('pname').value.trim().slice(0, 16), code = (slug($('scode').value) || today()).slice(0, 30);
   if (!name) { $('introNote').textContent = 'Type your name first.'; $('pname').focus(); return; }
   if (code !== today()) store('agora-code-day', today());
-  if (code !== ME.code) { ME.tid = ''; ME.team = ''; ME.rid = START; }
+  if (code !== ME.code) { ME.tid = ''; ME.team = ''; ME.rid = START; RESUME = ''; }
   ME.name = name; ME.code = code; saveMe();
   $('bJoin').disabled = true; $('introNote').textContent = 'Connecting...'; setStatus('...', true);
   let online = false;
@@ -814,7 +1105,8 @@ async function join() {
   Object.keys(TEAMS).forEach(id => { NET.endSeen[id] = TEAMS[id].end ? 1 : 0; });
   $('intro').hidden = true;
   renderOnline(); afterTeam();
-  goRoom(ME.rid || START);
+  const to = RESUME || ME.rid || START; RESUME = '';
+  goRoom(to);
 }
 
 /* ---------- input ---------- */
@@ -844,7 +1136,7 @@ $('bNotes').onclick = showNotes; $('nbX').onclick = () => { $('nb').hidden = tru
 $('bJoin').onclick = join; $('pname').onkeydown = e => { if (e.key === 'Enter') join(); };
 $('bHub').onclick = toHub;
 $('bWinHub').onclick = () => { $('win').hidden = true; toHub(); };
-$('bTeam').onclick = () => { if (inWing()) { toast('Go back to the Agora to change team.'); return; } teamDialog(Object.keys(WINGS)[0], null); };
+$('bTeam').onclick = () => { if (inWing()) { toast('Go back to the Agora to change team.'); return; } teamDialog(null, null); };
 $('bLead').onclick = leaderDialog;
 let armed = 0;
 $('bLeave').onclick = () => {
@@ -865,7 +1157,7 @@ new ResizeObserver(() => fit()).observe(cv);
 let last = performance.now(), lastSec = -1;
 function frame(t) {
   const dt = Math.min(.05, (t - last) / 1000); last = t;
-  step(dt); stepOthers(dt); drawRoom(t);
+  step(dt); stepOthers(dt); cam(false, dt); drawRoom(t); renderDebate();
   const sec = Math.floor(t / 1000);
   if (sec !== lastSec) { lastSec = sec; const tm = team(); $('hTime').textContent = tm ? fmt(teamTime(tm)) : '--:--'; renderTeams(); }
   requestAnimationFrame(frame);

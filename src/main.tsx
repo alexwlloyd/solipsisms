@@ -2,12 +2,14 @@ import {StrictMode, useEffect, useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import App from './App.tsx';
 import LogicLesson from './logic/LogicLesson.tsx';
+import MetaLesson from './metaphysics/MetaLesson.tsx';
 import './index.css';
 
-// One site, one session per hash: #logic is session 2; anything else is session 1 (solipsism).
+// One site, one session per hash: #logic is session 2, #metaphysics session 3; anything else is session 1 (solipsism).
 const SESSIONS = [
   {hash: '', label: '1 · Solipsism'},
   {hash: 'logic', label: '2 · Logic'},
+  {hash: 'metaphysics', label: '3 · Metaphysics'},
 ];
 
 function Root() {
@@ -32,7 +34,7 @@ function Root() {
           </a>
         ))}
       </nav>
-      {current === 'logic' ? <LogicLesson /> : <App />}
+      {current === 'logic' ? <LogicLesson /> : current === 'metaphysics' ? <MetaLesson /> : <App />}
     </>
   );
 }
